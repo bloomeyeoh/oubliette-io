@@ -826,6 +826,7 @@ setInterval(() => {
 
 /* ---------- snapshot events -> particles ---------- */
 function burst(x, y, color, n, spd) {
+  if (particles.length > 360) return; // hard cap: prevents particle-overload death spiral at low FPS
   for (let i = 0; i < (n || 10); i++) {
     const a = Math.random() * Math.PI * 2, s = (spd || 120) * (0.3 + Math.random());
     particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40, life: 0.55 + Math.random() * 0.4, t: 0, color, r: 2 + Math.random() * 3 });
@@ -838,6 +839,8 @@ function floatText(x, y, text, color, big) {
 function processEvents(events) {
   if (!snapshot) return;
   for (const ev of events) {
+    // cull visual effects for fights happening off-screen (bots brawling across the dungeon)
+    if (typeof ev.x === 'number' && (ev.x < camX - 90 || ev.x > camX + innerWidth + 90 || ev.y < camY - 90 || ev.y > camY + innerHeight + 90)) continue;
     if (ev.kind === 'hit') {
       burst(ev.x, ev.y - 10, ev.crit ? '#fbbf24' : '#e2e8f0', ev.crit ? 12 : 6, 150);
       floatText(ev.x, ev.y - 34, '-' + ev.dmg + (ev.crit ? '!' : ''), ev.crit ? '#fbbf24' : '#f8fafc', ev.crit);

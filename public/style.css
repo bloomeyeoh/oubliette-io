@@ -241,6 +241,9 @@ button{font-family:inherit;cursor:pointer}
   #chatPanel{width:min(290px,72vw);bottom:62px;left:8px}
   #chatLog{height:62px;font-size:11px}
   #playerCard{min-width:0;max-width:56vw;padding:6px 10px 6px 7px}
+  .pc-main{min-width:86px}
+  .pc-name{font-size:13px}
+  .gold{font-size:13px}
   #avatar{width:34px;height:34px;font-size:18px}
   .pc-currency .kills{display:none}
   #hotbar{bottom:8px}
