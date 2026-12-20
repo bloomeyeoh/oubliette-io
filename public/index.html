@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OUBLIETTE.IO — Pixel Art MMO Dungeon Crawler</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<!-- ============ AUTH ============ -->
+<div id="authScreen">
+  <div class="auth-card">
+    <div class="logo">
+      <svg viewBox="0 0 100 100" class="logo-svg"><polygon points="50,6 88,28 88,72 50,94 12,72 12,28" fill="none" stroke="#f97316" stroke-width="5"/><polygon points="50,24 70,38 70,64 50,78 30,64 30,38" fill="#f97316" opacity=".85"/><polygon points="50,38 60,46 60,58 50,66 40,58 40,46" fill="#1a120b"/></svg>
+      <h1>OUBLIETTE<span>.IO</span></h1>
+      <p class="tagline">20 dungeons · loot packs · player market · 50 bots<br>an MMO you can actually finish a run in</p>
+    </div>
+    <div class="auth-tabs">
+      <button id="tabLogin" class="auth-tab active">Log In</button>
+      <button id="tabSignup" class="auth-tab">Sign Up</button>
+    </div>
+    <form id="authForm">
+      <label>Username</label>
+      <input id="authUser" type="text" placeholder="e.g. DungeonDelver99" autocomplete="username" maxlength="20">
+      <label>Password</label>
+      <input id="authPass" type="password" placeholder="••••••••" autocomplete="current-password">
+      <div id="authError" class="error"></div>
+      <button type="submit" id="authSubmit" class="btn-primary big">Enter the Oubliette ⚔</button>
+    </form>
+    <button id="btnGuest" class="btn-ghost">Play as guest (random account)</button>
+    <div class="auth-feats">
+      <span>◆ 20 hand-tuned dungeons</span><span>◆ Boss keys &amp; boss packs</span>
+      <span>◆ Auctions + market</span><span>◆ Minigames &amp; gacha packs</span>
+    </div>
+    <p class="auth-note" id="storeNote">Accounts are stored in PostgreSQL on Render (DATABASE_URL), or a local file when running offline.</p>
+    <div class="server-override">
+      <input id="serverUrlInput" type="text" placeholder="Backend URL override (blank = auto)">
+      <button id="btnServerUrl" type="button">Set backend</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ HUD ============ -->
+<div id="hud" class="hidden">
+  <div id="topbar">
+    <div id="playerCard">
+      <div id="avatar"></div>
+      <div class="pc-main">
+        <div class="pc-name"><span id="hudName">Player</span> <span id="hudLevel" class="lvlbadge">Lv 1</span></div>
+        <div class="bar hpbar"><div id="hpFill"></div><span id="hpText">100/100</span></div>
+        <div class="bar xpbar"><div id="xpFill"></div></div>
+      </div>
+      <div class="pc-currency">
+        <div class="gold">🪙 <b id="hudGold">0</b></div>
+        <div class="kills">☠ <b id="hudKills">0</b> · 👑 <b id="hudBossKills">0</b></div>
+      </div>
+    </div>
+
+    <div id="zoneCard">
+      <div id="zoneTitle">Grand Lobby</div>
+      <div id="zoneSub">Walk to a portal, or press Portals</div>
+    </div>
+
+    <div id="topButtons">
+      <button id="btnLobby" class="tbtn lobby-btn hidden">🏰 Return to Lobby <kbd>B</kbd></button>
+      <button id="btnDungeons" class="tbtn">🌀 Portals</button>
+      <button id="btnPacks" class="tbtn accent">🎁 Packs <span id="packBadge" class="badge hidden">0</span></button>
+      <button id="btnInventory" class="tbtn">🎒 Inventory <span id="invBadge" class="badge hidden">0</span></button>
+      <button id="btnMarket" class="tbtn">🏪 Market</button>
+      <button id="btnAuctions" class="tbtn">⚖ Auctions</button>
+      <button id="btnGames" class="tbtn">🎲 Minigames</button>
+      <button id="btnLeaders" class="tbtn">🏆 Ranks</button>
+      <button id="btnSound" class="tbtn icon">🔊</button>
+      <button id="btnHelp" class="tbtn icon">?</button>
+      <button id="btnLogout" class="tbtn icon" title="Log out">⏻</button>
+    </div>
+  </div>
+
+  <div id="chatPanel">
+    <div id="chatLog"></div>
+    <div id="chatRow">
+      <input id="chatInput" type="text" placeholder="Chat… (Enter to send)" maxlength="180">
+      <button id="chatSend">➤</button>
+    </div>
+  </div>
+
+  <div id="hotbar">
+    <button id="btnPotion" class="hotspot">🧪 <span id="potionCount">0</span> <kbd>Q</kbd></button>
+    <div id="hotHint">WASD move · Mouse aim · Click / Space attack · E interact · <b>B</b> lobby</div>
+  </div>
+
+  <div id="prompt" class="hidden"></div>
+
+  <div id="mapWrap">
+    <canvas id="minimap" width="190" height="128"></canvas>
+    <div id="zoneStats"></div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<!-- ============ MODALS ============ -->
+<div class="modal-backdrop hidden" id="modalDungeons">
+  <div class="panel wide">
+    <div class="panel-head"><h2>🌀 Dungeon Portals</h2><span class="head-sub">20 dungeons — boss pack guaranteed, Boss Key drops at 25%</span><button class="close" data-close="modalDungeons">✕</button></div>
+    <div id="dungeonGrid" class="dungeon-grid"></div>
+    <p class="panel-foot">Killing mobs drops a pack of the dungeon's rarity, or one tier above/below. The boss always drops a <b>Boss Pack</b> and a <b>Boss Key for that level (25%)</b> — spend keys on the Boss Vault inside each dungeon.</p>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalPacks">
+  <div class="panel wide">
+    <div class="panel-head"><h2>🎁 Your Packs</h2><span class="head-sub">Rip one open — get a random item of that rarity</span><button class="close" data-close="modalPacks">✕</button></div>
+    <div id="packGrid" class="card-grid"></div>
+    <p class="panel-foot" id="packEmpty">No packs yet — kill mobs in any dungeon to earn them (65% drop chance), slay a boss for a guaranteed Boss Pack.</p>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalInventory">
+  <div class="panel wide">
+    <div class="panel-head"><h2>🎒 Inventory</h2><span class="head-sub" id="invStats"></span><button class="close" data-close="modalInventory">✕</button></div>
+    <div class="inv-toolbar">
+      <input id="invSearch" type="text" placeholder="🔍 Search items…">
+      <div class="inv-filters">
+        <button class="inv-filter active" data-invfilter="all">All</button>
+        <button class="inv-filter" data-invfilter="weapon">⚔ Weapons</button>
+        <button class="inv-filter" data-invfilter="armor">🛡 Armor</button>
+        <button class="inv-filter" data-invfilter="accessory">✦ Accessories</button>
+        <button class="inv-filter" data-invfilter="equipped">Equipped</button>
+      </div>
+      <select id="invSort">
+        <option value="power">Sort: Power ↓</option>
+        <option value="rarity">Sort: Rarity ↓</option>
+        <option value="value">Sort: Value ↓</option>
+        <option value="newest">Sort: Newest</option>
+        <option value="name">Sort: Name A–Z</option>
+      </select>
+    </div>
+    <div class="inv-layout">
+      <div class="inv-left">
+        <h3 class="sec">🧍 Character</h3>
+        <div id="equipSlots" class="equip-row"></div>
+        <div id="charStats" class="char-stats"></div>
+        <h3 class="sec">🎒 Carrying</h3>
+        <div id="invResources" class="inv-resources"></div>
+      </div>
+      <div class="inv-right">
+        <h3 class="sec">Bag <span id="invCount" class="inv-count"></span></h3>
+        <div id="invGrid" class="inv-bag"></div>
+        <div id="invDetail" class="inv-detail"></div>
+      </div>
+    </div>
+    <p class="panel-foot">Click a slot to inspect it · double-click to equip/unequip · `I` toggles this inventory from anywhere.</p>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalMarket">
+  <div class="panel wide">
+    <div class="panel-head"><h2>🏪 The Market</h2><span class="head-sub">Stock rotates as you buy · M = market</span><button class="close" data-close="modalMarket">✕</button></div>
+    <div id="marketGrid" class="card-grid"></div>
+    <p class="panel-foot">Items, packs, potions and Boss Keys for every dungeon level. Bots shop here too — prices move.</p>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalAuctions">
+  <div class="panel wide">
+    <div class="panel-head"><h2>⚖ Player Auctions</h2><span class="head-sub">Bots patrol these listings — list something good</span><button class="close" data-close="modalAuctions">✕</button></div>
+    <div class="auction-form">
+      <select id="auctionItemSelect"></select>
+      <input id="auctionPrice" type="number" placeholder="Price (gold)" min="10">
+      <button id="btnListItem" class="btn-primary">List item</button>
+    </div>
+    <div id="auctionList" class="auction-list"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalGames">
+  <div class="panel">
+    <div class="panel-head"><h2>🎲 Minigames</h2><span class="head-sub">Bet gold, beat the house (server-resolved)</span><button class="close" data-close="modalGames">✕</button></div>
+    <div class="game-tabs">
+      <button class="gtab active" data-game="wheel">🎡 Lucky Wheel</button>
+      <button class="gtab" data-game="dice">🎲 Dice Duel</button>
+      <button class="gtab" data-game="reflex">◎ Reflex Rift</button>
+    </div>
+
+    <div class="game-pane" id="pane-wheel">
+      <canvas id="wheelCanvas" width="300" height="300"></canvas>
+      <div class="betrow"><label>Bet</label><input id="wheelBet" type="number" value="50" min="5" max="5000"><button id="btnSpin" class="btn-primary">SPIN</button></div>
+      <div id="wheelResult" class="game-result">Multipliers up to ×12 on the golden wedge…</div>
+    </div>
+
+    <div class="game-pane hidden" id="pane-dice">
+      <div class="dice-row"><div class="die" id="die1">⚀</div><div class="die" id="die2">⚀</div></div>
+      <div class="choice-row">
+        <button class="choice" data-choice="under">Under 7<span>×1.9</span></button>
+        <button class="choice sel" data-choice="seven">Exactly 7<span>×4.5</span></button>
+        <button class="choice" data-choice="over">Over 7<span>×1.9</span></button>
+      </div>
+      <div class="betrow"><label>Bet</label><input id="diceBet" type="number" value="50" min="5" max="5000"><button id="btnDice" class="btn-primary">ROLL</button></div>
+      <div id="diceResult" class="game-result">Two dice. 7 is lucky… and rare.</div>
+    </div>
+
+    <div class="game-pane hidden" id="pane-reflex">
+      <div id="reflexTrack"><div id="reflexSafe"></div><div id="reflexPerfect"></div><div id="reflexMarker"></div></div>
+      <div class="reflex-labels"><span>0</span><span>gold zone = ×4</span><span>100</span></div>
+      <div class="betrow"><label>Bet</label><input id="reflexBet" type="number" value="50" min="5" max="5000"><button id="btnReflexStart" class="btn-primary">START</button><button id="btnReflexStop" class="btn-accent" disabled>STOP!</button></div>
+      <div id="reflexResult" class="game-result">Stop the marker inside the gold zone.</div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalLeaders">
+  <div class="panel">
+    <div class="panel-head"><h2>🏆 Hall of Delvers</h2><span class="head-sub">Real players + notorious bots</span><button class="close" data-close="modalLeaders">✕</button></div>
+    <div id="leaderList" class="leader-list"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalHelp">
+  <div class="panel">
+    <div class="panel-head"><h2>❓ How to Play</h2><button class="close" data-close="modalHelp">✕</button></div>
+    <div class="help-body">
+      <p><b>Goal:</b> Delve deeper dungeons, open loot packs, gear up, and slay all 20 bosses.</p>
+      <ul>
+        <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows — move · mouse aims · <b>click / Space</b> attacks</li>
+        <li><kbd>E</kbd> — enter portal / open Boss Vault · <kbd>Q</kbd> potion · <kbd>B</kbd> return to lobby <i>anytime, even mid-dungeon</i></li>
+        <li><kbd>I</kbd> inventory (equip / sell / auction your loot) · <kbd>M</kbd> market · <kbd>Esc</kbd> close panels</li>
+        <li><b>Packs:</b> mob kills drop a pack of that dungeon's rarity ±1 tier (65%). Open for a random item of that rarity.</li>
+        <li><b>Bosses:</b> always drop a Boss Pack (bonus loot!) and a <b>Boss Key for that level at 25%</b>. Keys open the Boss Vault in the dungeon's north-east corner.</li>
+        <li><b>Lobby:</b> Market 🏪, Pack Shrine 🎁, Auction Board ⚖, Minigames 🎲 and 20 portals. Click the stalls or walk up and interact.</li>
+        <li><b>Bots:</b> 50 bots roam the world — every dungeon always has at least 2 on patrol. Watch chat, trade via auctions.</li>
+        <li>Dying sends you back to the lobby and costs 5% of your gold. Potions heal 70.</li>
+      </ul>
+      <p class="panel-foot">Server: Node + WebSockets, authoritative. Accounts in PostgreSQL (Render) via <code>DATABASE_URL</code>.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ PACK OPENING ============ -->
+<div id="packOverlay" class="hidden">
+  <div class="pack-stage">
+    <div id="revealPack"></div>
+    <div id="revealCard" class="hidden"></div>
+    <div id="revealActions" class="hidden">
+      <button id="revealEquip" class="btn-primary">Equip it</button>
+      <button id="revealKeep" class="btn-ghost light">Keep in bag</button>
+      <button id="revealSell" class="btn-ghost light">Sell</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

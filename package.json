@@ -1,0 +1,18 @@
+{
+  "name": "oubliette-io",
+  "version": "1.0.0",
+  "description": "Vector MMO dungeon crawler: 20 dungeons, loot packs, market, auctions, minigames, 50 bots. Deployable on Render with Postgres.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.17.1",
+    "pg": "^8.12.0"
+  }
+}

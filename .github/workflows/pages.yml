@@ -1,0 +1,38 @@
+name: Deploy GitHub Pages
+
+# Static frontend only (public/). The game server (API + WebSockets + Postgres)
+# runs on Render; the Pages client connects to it via SERVER_BASE
+# (defaults to https://oubliette-io.onrender.com on *.github.io hosts,
+# overridable with ?server=https://your-service.onrender.com).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'public/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4
