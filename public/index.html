@@ -56,6 +56,7 @@
       </div>
       <div class="pc-currency">
         <div class="gold">🪙 <b id="hudGold">0</b></div>
+        <div class="song">🎶 <b id="hudSong">0</b></div>
         <div class="kills">☠ <b id="hudKills">0</b> · 👑 <b id="hudBossKills">0</b></div>
       </div>
     </div>
@@ -68,6 +69,7 @@
     <div id="topButtons">
       <button id="btnLobby" class="tbtn lobby-btn hidden">🏰 Return to Lobby <kbd>B</kbd></button>
       <button id="btnDungeons" class="tbtn">🌀 Portals</button>
+      <button id="btnForge" class="tbtn forge-btn">🔨 Key Forge</button>
       <button id="btnPacks" class="tbtn accent">🎁 Packs <span id="packBadge" class="badge hidden">0</span></button>
       <button id="btnInventory" class="tbtn">🎒 Inventory <span id="invBadge" class="badge hidden">0</span></button>
       <button id="btnMarket" class="tbtn">🏪 Market</button>
@@ -89,8 +91,9 @@
   </div>
 
   <div id="hotbar">
-    <button id="btnPotion" class="hotspot">🧪 <span id="potionCount">0</span> <kbd>Q</kbd></button>
-    <div id="hotHint">WASD move · Mouse aim · Click / Space attack · E interact · <b>B</b> lobby</div>
+    <div id="hotSlots" class="hot-slots" title="Hotbar — 1–9 / wheel to select, F to use"></div>
+    <button id="btnUseHotbar" class="hotspot use-btn">USE <kbd>F</kbd></button>
+    <div id="hotHint">WASD move · Mouse aim · Click / Space attack · 1–9 hotbar · E interact · <b>B</b> lobby</div>
   </div>
 
   <div id="prompt" class="hidden"></div>
@@ -110,7 +113,17 @@
   <div class="panel wide">
     <div class="panel-head"><h2>🌀 Dungeon Portals</h2><span class="head-sub">20 dungeons — boss pack guaranteed, Boss Key drops at 25%</span><button class="close" data-close="modalDungeons">✕</button></div>
     <div id="dungeonGrid" class="dungeon-grid"></div>
-    <p class="panel-foot">Killing mobs drops a pack of the dungeon's rarity, or one tier above/below. The boss always drops a <b>Boss Pack</b> and a <b>Boss Key for that level (25%)</b> — spend keys on the Boss Vault inside each dungeon.</p>
+    <p class="panel-foot">Dungeons unlock <b>one at a time</b>: slay a boss for its Boss Key, gather 🎶 Song Coins, then forge the next key at the <b>Key Forge</b> (east lobby). Mobs drop packs of the dungeon's rarity ±1 tier; bosses always drop a Boss Pack too.</p>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalForge">
+  <div class="panel wide">
+    <div class="panel-head"><h2>🔨 The Key Forge</h2><span class="head-sub">Boss Key + Song Coins → next dungeon unlocked, forever</span><button class="close" data-close="modalForge">✕</button></div>
+    <p class="forge-intro">Slay a dungeon's boss to earn its <b>Boss Key</b> (guaranteed), gather <b>🎶 Song Coins</b> from mobs and bosses, then forge here in the lobby's east district. Forging consumes both and permanently unlocks the next dungeon for <b>your account only</b>. Stand at the forge when you strike the hammer!</p>
+    <div id="forgeBalance" class="forge-balance"></div>
+    <div id="forgeList" class="forge-list"></div>
+    <p class="panel-foot">Every dungeon after the first is locked until its key is forged — portals, the menu and the server all enforce it. Boss Keys can also open the Boss Vault inside their own dungeon (consumes the key, so forge first if you want both!).</p>
   </div>
 </div>
 
@@ -142,6 +155,8 @@
         <option value="name">Sort: Name A–Z</option>
       </select>
     </div>
+    <h3 class="sec">🎮 Hotbar <span class="inv-count">1–9 select · F use · drag to arrange</span></h3>
+    <div id="invHotbar" class="hot-slots inv-hotbar"></div>
     <div class="inv-layout">
       <div class="inv-left">
         <h3 class="sec">🧍 Character</h3>
@@ -156,7 +171,7 @@
         <div id="invDetail" class="inv-detail"></div>
       </div>
     </div>
-    <p class="panel-foot">Click a slot to inspect it · double-click to equip/unequip · `I` toggles this inventory from anywhere.</p>
+    <p class="panel-foot">Drag items between bag and hotbar (or click one to pick it up, click a slot to drop it) · double-click to equip/unequip · shift-click a potion stack to split it · `I` toggles this inventory.</p>
   </div>
 </div>
 
@@ -229,11 +244,13 @@
       <p><b>Goal:</b> Delve deeper dungeons, open loot packs, gear up, and slay all 20 bosses.</p>
       <ul>
         <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows — move · mouse aims · <b>click / Space</b> attacks</li>
-        <li><kbd>E</kbd> — enter portal / open Boss Vault · <kbd>Q</kbd> potion · <kbd>B</kbd> return to lobby <i>anytime, even mid-dungeon</i></li>
+        <li><kbd>E</kbd> — enter portal / open vaults &amp; chests / use the forge · <kbd>Q</kbd> potion · <kbd>B</kbd> return to lobby <i>anytime, even mid-dungeon</i></li>
+        <li><kbd>1</kbd>–<kbd>9</kbd> or mouse-wheel — pick a hotbar slot · <kbd>F</kbd> — use the selected slot (potion / equip / open pack) · drag slots in the inventory to rearrange, stack and split potions</li>
         <li><kbd>I</kbd> inventory (equip / sell / auction your loot) · <kbd>M</kbd> market · <kbd>Esc</kbd> close panels</li>
-        <li><b>Packs:</b> mob kills drop a pack of that dungeon's rarity ±1 tier (65%). Open for a random item of that rarity.</li>
-        <li><b>Bosses:</b> always drop a Boss Pack (bonus loot!) and a <b>Boss Key for that level at 25%</b>. Keys open the Boss Vault in the dungeon's north-east corner.</li>
-        <li><b>Lobby:</b> Market 🏪, Pack Shrine 🎁, Auction Board ⚖, Minigames 🎲 and 20 portals. Click the stalls or walk up and interact.</li>
+        <li><b>Progression:</b> only Dungeon 1 starts open. Slay each boss for its guaranteed <b>Boss Key</b>, collect <b>🎶 Song Coins</b> from kills, then visit the <b>Key Forge</b> 🔨 in the east lobby to unlock the next dungeon — permanently, for your account only. Harder dungeons pay far more coins.</li>
+        <li><b>Packs:</b> mob kills drop a pack of that dungeon's rarity ±1 tier. Open for a random item of that rarity.</li>
+        <li><b>Bosses:</b> always drop a Boss Pack and that dungeon's <b>Boss Key</b>. Keys also open the Boss Vault in the boss chamber.</li>
+        <li><b>Lobby:</b> a big scrolling town — 20 portals along the north boulevard, Market 🏪 west, Key Forge 🔨 east, Pack Shrine 🎁, Auction Board ⚖, Minigames 🎲. Click stalls or walk up and press <kbd>E</kbd>.</li>
         <li><b>Bots:</b> 50 bots roam the world — every dungeon always has at least 2 on patrol. Watch chat, trade via auctions.</li>
         <li>Dying sends you back to the lobby and costs 5% of your gold. Potions heal 70.</li>
       </ul>

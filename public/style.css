@@ -57,6 +57,8 @@ button{font-family:inherit;cursor:pointer}
 .bar span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:800;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.9)}
 .pc-currency{text-align:right;flex:none}
 .gold{color:#fcd34d;font-size:16px}.kills{color:#93a5bd;font-size:11px;margin-top:2px}
+.song{color:#7dd3fc;font-size:14px;font-weight:800;margin-top:1px}
+.tbtn.forge-btn{background:linear-gradient(180deg,#e11d48,#9f1239);border-color:#fb7185;color:#fff}
 #zoneCard{text-align:center;background:rgba(15,18,27,.82);border:1px solid #39445c;border-radius:14px;padding:7px 22px 8px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 #zoneTitle{font-size:19px;font-weight:900;letter-spacing:1px;color:#fff;text-transform:uppercase}
 #zoneSub{font-size:11.5px;color:#93a5bd}
@@ -78,6 +80,23 @@ button{font-family:inherit;cursor:pointer}
 #hotbar{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;z-index:20;display:flex;flex-direction:column;align-items:center;gap:6px}
 .hotspot{background:rgba(20,25,38,.92);border:1px solid #e05260;color:#fecdd3;font-weight:800;font-size:15px;padding:9px 18px;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.4)}
 .hotspot:hover{background:#4c1d24}
+.hotspot.use-btn{border-color:#f59e0b;color:#fde68a;font-size:12px;padding:6px 16px;letter-spacing:1px}
+.hotspot.use-btn:hover{background:#4c3512}
+/* Minecraft-style hotbar slots: chunky inset wells with a bright selection frame */
+.hot-slots{display:flex;gap:4px;background:rgba(8,10,16,.82);border:3px solid #05070b;outline:2px solid #4b5568;border-radius:6px;padding:5px;box-shadow:0 8px 22px rgba(0,0,0,.55)}
+.hot-slot{position:relative;width:54px;height:54px;flex:none;background:#8b8b8b;background-image:linear-gradient(180deg,#a8a8a8,#767676);border:3px solid #373737;border-top-color:#c8c8c8;border-left-color:#c8c8c8;border-radius:4px;display:flex;align-items:center;justify-content:center;padding:3px;cursor:pointer;touch-action:manipulation}
+.hot-slot:hover{border-color:#e8e8f8}
+.hot-slot.sel{border-color:#ffffff;box-shadow:0 0 0 2px #05070b,0 0 12px rgba(251,191,36,.85),inset 0 0 0 2px rgba(251,191,36,.65);background:#b5b5b5;background-image:linear-gradient(180deg,#c4c4c4,#8f8f8f)}
+.hot-slot .hs-num{position:absolute;left:3px;top:1px;font-size:10px;font-weight:900;color:#e8ecf1;text-shadow:1px 1px 0 #000;pointer-events:none}
+.hot-slot .hs-cnt{position:absolute;right:3px;bottom:1px;font-size:13px;font-weight:900;color:#fff;text-shadow:1px 1px 0 #000,-1px -1px 0 #000;pointer-events:none}
+.hot-slot .hs-icon{font-size:28px;line-height:1;pointer-events:none;filter:drop-shadow(1px 2px 0 rgba(0,0,0,.45))}
+.hot-slot svg{width:38px;height:38px;pointer-events:none;image-rendering:pixelated}
+.hot-slot.pickup-src{opacity:.45}
+.inv-hotbar{flex-wrap:wrap;max-width:100%;margin-bottom:6px}
+.inv-hotbar .hot-slot{width:50px;height:50px}
+.inv-hotbar .hot-slot{width:46px;height:46px}
+.inv-hotbar .hot-slot svg{width:32px;height:32px}
+.inv-hotbar .hot-slot .hs-icon{font-size:23px}
 #hotHint{font-size:11px;color:#c7d2e0;background:rgba(13,16,24,.65);padding:4px 12px;border-radius:20px;border:1px solid rgba(65,77,104,.6)}
 #prompt{position:fixed;left:50%;transform:translateX(-50%);bottom:96px;z-index:21;background:rgba(10,12,18,.9);border:1px solid #f59e0b;color:#fde68a;font-weight:700;font-size:13.5px;padding:9px 18px;border-radius:24px;box-shadow:0 10px 30px rgba(0,0,0,.5);animation:bob 1.2s ease-in-out infinite}
 @keyframes bob{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,-4px)}}
@@ -229,8 +248,40 @@ button{font-family:inherit;cursor:pointer}
 .inv-detail .icard-actions{margin-top:11px}
 .inv-detail .mini-btn{flex:none;padding:8px 16px;font-size:12.5px}
 .cmp-better{color:#4ade80;font-weight:800}.cmp-worse{color:#fb7185;font-weight:800}.cmp-same{color:#9aa7ba;font-weight:700}
-@media (max-width:760px){.inv-layout{grid-template-columns:1fr}.inv-bag{grid-template-columns:repeat(6,1fr)}}
+.inv-slot.pickup{border-color:#facc15;box-shadow:0 0 0 2px rgba(250,204,21,.5)}
+.inv-slot.dragover,.hot-slot.dragover{border-color:#4ade80!important;box-shadow:0 0 0 2px rgba(74,222,128,.55)}
+.res-row.draggable{cursor:grab}
 
+/* ---------- locked dungeons & Key Forge ---------- */
+.dcard.locked{opacity:.82;filter:saturate(.35)}
+.dcard .lock-note{color:#fda4af;font-size:11.5px;line-height:1.5;margin-top:3px}
+.enter-btn:disabled{background:#3a4152;color:#9aa7ba;cursor:not-allowed}
+.enter-btn:disabled:hover{background:#3a4152}
+.forge-intro{color:#c3cedd;font-size:13.5px;line-height:1.65;margin-bottom:12px}
+.forge-balance{display:flex;gap:16px;flex-wrap:wrap;background:rgba(0,0,0,.3);border:1px solid #b45309;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:14px;color:#fde68a}
+.forge-list{display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow-y:auto;padding-right:4px}
+.forge-row{display:flex;align-items:center;gap:12px;border:1px solid #333f58;border-radius:12px;padding:10px 12px;background:rgba(0,0,0,.28)}
+.forge-row.ready{border-color:#f59e0b;background:rgba(120,65,10,.22)}
+.forge-row.done{border-color:#1f6f43;opacity:.75}
+.forge-row .f-info{flex:1;min-width:0}
+.forge-row .f-name{font-weight:800;color:#fff;font-size:13.5px}
+.forge-row .f-req{font-size:12px;color:#9fb0c6;line-height:1.55;margin-top:2px}
+.forge-row .f-req .ok{color:#4ade80;font-weight:800}
+.forge-row .f-req .miss{color:#fda4af;font-weight:800}
+.forge-row .mini-btn{flex:none;padding:9px 16px}
+.forge-empty-note{color:#8d99ad;text-align:center;padding:16px;font-size:13px}
+
+/* chunkier pixel panels: hard stepped borders instead of soft web chrome */
+.panel{border:3px solid #57657f;box-shadow:0 0 0 3px #05070b,0 30px 80px rgba(0,0,0,.7),inset 0 0 0 2px rgba(255,255,255,.045)}
+.panel-head h2{font-family:'Courier New',ui-monospace,monospace;letter-spacing:1px;text-shadow:2px 2px 0 rgba(0,0,0,.7)}
+.tbtn{border-width:2px;box-shadow:0 3px 0 rgba(0,0,0,.55)}
+
+@media (max-width:760px){.inv-layout{grid-template-columns:1fr}.inv-bag{grid-template-columns:repeat(6,1fr)}.hot-slot{width:44px;height:44px}.hot-slot svg{width:31px;height:31px}.forge-row{flex-wrap:wrap}}
+
+@media (max-width:1450px){
+  #topButtons{max-width:470px}
+  .tbtn{padding:7px 9px;font-size:11.5px}
+}
 @media (max-width:900px){
   #playerCard{min-width:230px}#zoneCard{display:none}
   #chatPanel{width:250px}.tbtn{font-size:11px;padding:7px 9px}
@@ -238,7 +289,7 @@ button{font-family:inherit;cursor:pointer}
 }
 @media (max-width:600px){
   #hotHint{display:none}
-  #chatPanel{width:min(290px,72vw);bottom:62px;left:8px}
+  #chatPanel{width:min(290px,72vw);bottom:124px;left:8px}
   #chatLog{height:62px;font-size:11px}
   #playerCard{min-width:0;max-width:56vw;padding:6px 10px 6px 7px}
   .pc-main{min-width:86px}

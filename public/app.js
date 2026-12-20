@@ -4,7 +4,25 @@ const $ = id => document.getElementById(id);
 const RARITIES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'];
 const RCOLORS = ['#a7b0ba', '#4ade80', '#38bdf8', '#c084fc', '#fbbf24', '#fb7185'];
 const PACK_PRICE = [50, 120, 300, 750, 1800, 4500];
-const LOBBY = { width: 1700, height: 1050 };
+/* World dimensions come from the server's welcome packet (lobbyLayout);
+   these fallbacks only paint the menu background before connecting. */
+let LOBBY = { width: 3400, height: 2200 };
+let LOBBY_LAYOUT = null;
+function songCostForUnlock(fromLevel) { return 40 + fromLevel * 30; }
+function isUnlocked(level) {
+  if (!save) return true;
+  const u = save.unlockedDungeons || [];
+  return u.length ? u.includes(level) : level <= 1;
+}
+function unlockRequirement(level) {
+  const from = level - 1;
+  return {
+    fromLevel: from, cost: songCostForUnlock(from),
+    haveCoins: (save && save.songCoins) || 0,
+    haveKey: (save && save.keys && save.keys[String(from)]) || 0,
+    fromName: (DUNGEONS_META[from - 1] || {}).name || ('Dungeon ' + from),
+  };
+}
 const WHEEL = [0, 0.5, 1.5, 0, 3, 0.5, 0, 8, 1.2, 0, 2, 0.5, 0, 4, 0.8, 0, 1.5, 0.3, 0, 12];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist2 = (x1, y1, x2, y2) => Math.hypot(x2 - x1, y2 - y1);
@@ -193,7 +211,7 @@ function renderHUD() {
   $('hudGold').textContent = (save.gold || 0).toLocaleString();
   $('hudKills').textContent = save.kills || 0;
   $('hudBossKills').textContent = save.bossKills || 0;
-  $('potionCount').textContent = save.potions || 0;
+  const songEl = $('hudSong'); if (songEl) songEl.textContent = (save.songCoins || 0).toLocaleString();
   const need = xpNeed(save.level);
   $('xpFill').style.width = clamp((save.xp / need) * 100, 0, 100) + '%';
   const packs = (save.packs || []).length;
@@ -203,6 +221,7 @@ function renderHUD() {
   $('invBadge').textContent = invCount;
   $('invBadge').classList.toggle('hidden', invCount === 0);
   $('avatar').textContent = '🧙';
+  renderHotbar();
   updateHpBar();
 }
 function updateHpBar() {
@@ -229,6 +248,7 @@ function refreshModal(id) {
   else if (id === 'modalMarket') refreshMarket();
   else if (id === 'modalAuctions') refreshAuctions();
   else if (id === 'modalLeaders') refreshLeaders();
+  else if (id === 'modalForge') renderForge();
 }
 function refreshOpenModals() {
   if (!save) return;
@@ -238,24 +258,200 @@ function refreshOpenModals() {
 /* ---------- dungeons ---------- */
 function renderDungeons() {
   const g = $('dungeonGrid');
-  g.innerHTML = DUNGEONS_META.map(d => `
-    <div class="dcard" style="border-color:${d.accent}">
-      <div class="dnum">${d.level}</div>
+  if (!g) return;
+  g.innerHTML = DUNGEONS_META.map(d => {
+    const open = isUnlocked(d.level);
+    const req = d.level > 1 ? unlockRequirement(d.level) : null;
+    return `
+    <div class="dcard ${open ? '' : 'locked'}" style="border-color:${open ? d.accent : '#4b5568'}">
+      <div class="dnum">${open ? d.level : '🔒'}</div>
       <h3>${d.name}</h3>
       <div class="meta">Level <b>${d.level}</b> · Rec. Lv <b>${d.recLevel}</b> · ${d.mobCount} mobs<br>
       Pack rarity: <span class="rar" style="color:${RCOLORS[d.rarity]}">${d.rarityName}</span> (±1 tier drops)<br>
       <span class="boss">👑 ${d.bossName}</span></div>
-      <button class="enter-btn" data-enter="${d.level}">Enter Dungeon ${d.level} →</button>
-    </div>`).join('');
+      ${open
+        ? `<button class="enter-btn" data-enter="${d.level}">Enter Dungeon ${d.level} →</button>`
+        : `<div class="lock-note">🔒 Locked — forge this key at the Key Forge: <b>${req.fromName} Boss Key</b> (you have ${req.haveKey}) + <b>${req.cost} 🎶 Song Coins</b> (you have ${req.haveCoins}).</div>
+           <button class="enter-btn" data-forge="${req.fromLevel}">🔨 Open Key Forge</button>`}
+    </div>`;
+  }).join('');
   g.querySelectorAll('[data-enter]').forEach(b => b.addEventListener('click', () => {
     closeModal('modalDungeons'); enterDungeon(+b.dataset.enter);
   }));
+  g.querySelectorAll('[data-forge]').forEach(b => b.addEventListener('click', () => {
+    closeModal('modalDungeons'); openModal('modalForge');
+  }));
+  const foot = document.querySelector('#modalDungeons .panel-foot');
+  if (foot && save) {
+    const next = (save.unlockedDungeons || [1]).length;
+    const nextOpen = Math.max(...(save.unlockedDungeons || [1]));
+    foot.innerHTML = nextOpen >= 20
+      ? '🏆 <b>Every dungeon is unlocked!</b> Kill mobs for packs of the dungeon\u2019s rarity ±1; bosses guarantee a Boss Pack + their Boss Key.'
+      : 'Unlocked so far: <b>Dungeons 1–' + nextOpen + '</b>. Slay the boss of Dungeon ' + nextOpen + ' for its Boss Key, gather 🎶 Song Coins, and forge the way deeper at the <b>Key Forge</b> (east lobby).';
+  }
 }
 function enterDungeon(level) {
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'enterDungeon', level }));
 }
 function enterLobby() {
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'enterLobby' }));
+}
+
+/* ---------- Key Forge UI ---------- */
+function renderForge() {
+  if (!save || !$('forgeList')) return;
+  const coins = save.songCoins || 0;
+  const keyBits = Object.entries(save.keys || {}).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
+    .map(([lvl, n]) => `🔑 Lv ${lvl} ×${n}`).join(' · ');
+  $('forgeBalance').innerHTML = `<span>🎶 Song Coins: <b>${coins.toLocaleString()}</b></span><span>${keyBits || '🔑 No Boss Keys yet — slay a boss!'}</span>`;
+  const rows = [];
+  for (let from = 1; from <= 19; from++) {
+    const metaFrom = DUNGEONS_META[from - 1] || {}, metaTo = DUNGEONS_META[from] || {};
+    const cost = songCostForUnlock(from);
+    const haveKey = (save.keys || {})[String(from)] || 0;
+    const unlocked = (save.unlockedDungeons || []).includes(from + 1);
+    const canForge = !unlocked && haveKey > 0 && coins >= cost;
+    const keyCls = haveKey > 0 ? 'ok' : 'miss';
+    const coinCls = coins >= cost ? 'ok' : 'miss';
+    rows.push(`
+      <div class="forge-row ${unlocked ? 'done' : canForge ? 'ready' : ''}">
+        <div class="f-info">
+          <div class="f-name">${unlocked ? '✓' : '🔒'} Dungeon ${from + 1}: ${metaTo.name || ''}</div>
+          <div class="f-req">Needs the <b>Dungeon ${from} Boss Key</b> from ${metaFrom.bossName || 'the boss'} — <span class="${keyCls}">${haveKey > 0 ? 'have ' + haveKey : 'not yet'}</span>
+          · <b>${cost} 🎶 Song Coins</b> — <span class="${coinCls}">you have ${coins.toLocaleString()}</span></div>
+        </div>
+        ${unlocked
+          ? '<button class="mini-btn" disabled>Unlocked ✓</button>'
+          : `<button class="mini-btn gold" data-forgefrom="${from}" ${canForge ? '' : 'disabled'}>🔨 FORGE KEY</button>`}
+      </div>`);
+  }
+  $('forgeList').innerHTML = rows.join('');
+  $('forgeList').querySelectorAll('[data-forgefrom]').forEach(b => b.addEventListener('click', async () => {
+    const from = +b.dataset.forgefrom;
+    b.disabled = true;
+    try {
+      const r = await api('/api/forge', { fromLevel: from });
+      applySave(r.save);
+      toast('🔨 KEY FORGED! Dungeon ' + r.unlockedLevel + ' (' + (DUNGEONS_META[r.unlockedLevel - 1] || {}).name + ') is permanently unlocked!', 'gold');
+      tone(660, 0.12, 'triangle', 0.06); tone(880, 0.14, 'triangle', 0.06, 0.1); tone(1180, 0.22, 'sine', 0.05, 0.2);
+      renderForge(); renderDungeons();
+    } catch (e) {
+      toast(e.message, 'bad');
+      renderForge();
+    }
+  }));
+}
+
+/* ---------- Minecraft-style hotbar ---------- */
+let selectedHotbar = 0;
+let invPickup = null; // {area:'bag'|'hotbar'|'potion'|'pack', index?, itemId?, packId?}
+function potionStackById(id) { return ((save && save.potionStacks) || []).find(s => s.id === id) || null; }
+function firstPotionStack() { return ((save && save.potionStacks) || []).find(s => s.count > 0) || null; }
+function hotbarRef(i) { return save && save.hotbar ? save.hotbar[i] : null; }
+function selectHotbar(i) {
+  selectedHotbar = clamp(i, 0, 8);
+  document.querySelectorAll('.hot-slot').forEach(el => el.classList.toggle('sel', +el.dataset.hotslot === selectedHotbar));
+}
+function hotbarSlotHTML(i) {
+  const ref = hotbarRef(i);
+  let inner = '', title = 'Empty slot ' + (i + 1) + ' — drag an item here';
+  if (ref && ref.kind === 'potion') {
+    const st = potionStackById(ref.stackId);
+    if (st) { inner = `<span class="hs-icon">🧪</span><span class="hs-cnt">${st.count}</span>`; title = `Healing Potion ×${st.count} — F / double-click to drink · shift-click splits`; }
+  } else if (ref && ref.kind === 'item') {
+    const it = (save.inventory || []).find(x => x.id === ref.itemId);
+    if (it) { inner = itemSVG(it); title = `${it.name} (${it.rarityName} ${it.cat}, Power ${it.power}) — F / double-click to equip`; }
+  } else if (ref && ref.kind === 'pack') {
+    const pk = (save.packs || []).find(x => x.id === ref.packId);
+    if (pk) { inner = packSVG(pk.rarity, pk.boss); title = `${RARITIES[pk.rarity]}${pk.boss ? ' BOSS' : ''} Pack — F / double-click to open`; }
+  }
+  return `<button type="button" class="hot-slot ${i === selectedHotbar ? 'sel' : ''} ${invPickup && invPickup.area === 'hotbar' && invPickup.index === i ? 'pickup-src' : ''}" data-hotslot="${i}" draggable="${ref ? 'true' : 'false'}" title="${title}">${inner}<span class="hs-num">${i + 1}</span></button>`;
+}
+function renderHotbar() {
+  if (!save) return;
+  if (selectedHotbar > 8) selectedHotbar = 8;
+  const html = () => Array.from({ length: 9 }, (_, i) => hotbarSlotHTML(i)).join('');
+  const hs = $('hotSlots'); if (hs) { hs.innerHTML = html(); bindHotbarSlots(hs); }
+  const ih = $('invHotbar'); if (ih) { ih.innerHTML = html(); bindHotbarSlots(ih); }
+}
+async function apiMove(from, to, count) {
+  try {
+    const body = { from, to };
+    if (count) body.count = count;
+    const r = await api('/api/inventory/move', body);
+    applySave(r.save);
+    return true;
+  } catch (e) { toast(e.message, 'bad'); return false; }
+}
+function dropOnHotbar(idx, ev) {
+  const payload = invPickup;
+  invPickup = null;
+  if (!payload) return;
+  if (payload.area === 'hotbar' && payload.index === idx) { renderHotbar(); return; }
+  let count = null;
+  if (payload.area === 'potion' || payload.area === 'hotbar') {
+    const ref = payload.area === 'potion' ? null : hotbarRef(payload.index);
+    const st = payload.area === 'potion' ? firstPotionStack() : (ref && ref.kind === 'potion' ? potionStackById(ref.stackId) : null);
+    if (st && ev && ev.shiftKey) count = Math.max(1, Math.floor(st.count / 2));
+    else if (st && payload.splitCount) count = payload.splitCount;
+  }
+  apiMove(payload, { area: 'hotbar', index: idx }, count);
+}
+function dropOnBag(targetItemId) {
+  const payload = invPickup;
+  invPickup = null;
+  if (!payload || !save) return;
+  let idx = save.inventory.length; // empty slot = append
+  if (targetItemId) {
+    idx = save.inventory.findIndex(i => i.id === targetItemId);
+    if (idx < 0) return;
+    if (payload.area === 'bag' && save.inventory[idx] && save.inventory[idx].id === payload.itemId) { renderInventory(); return; }
+  }
+  if (payload.area === 'potion' || payload.area === 'pack') { toast('Drop that on a hotbar slot instead.', 'bad'); renderHotbar(); return; }
+  apiMove(payload, { area: 'bag', index: idx });
+}
+async function useHotbarAt(idx) {
+  if (!save) return;
+  selectHotbar(idx);
+  const ref = hotbarRef(idx);
+  if (!ref) { toast('Hotbar slot ' + (idx + 1) + ' is empty — drag something onto it in your inventory (I).', 'bad'); return; }
+  if (ref.kind === 'potion') {
+    try {
+      const r = await api('/api/inventory/useHotbar', { slot: idx });
+      applySave(r.save);
+      toast('🧪 Drank a potion (+70 HP)', 'loot'); tone(520, 0.1, 'triangle', 0.05);
+    } catch (e) { toast(e.message, 'bad'); }
+  } else if (ref.kind === 'item') {
+    equipItem(ref.itemId);
+  } else if (ref.kind === 'pack') {
+    openPack(ref.packId);
+  }
+}
+function useSelectedHotbar() { useHotbarAt(selectedHotbar); }
+function bindHotbarSlots(root) {
+  root.querySelectorAll('[data-hotslot]').forEach(el => {
+    const idx = +el.dataset.hotslot;
+    el.addEventListener('click', e => {
+      if (invPickup && !(invPickup.area === 'hotbar' && invPickup.index === idx)) { dropOnHotbar(idx, e); return; }
+      selectHotbar(idx);
+      const ref = hotbarRef(idx);
+      if (ref) {
+        if (invPickup && invPickup.area === 'hotbar' && invPickup.index === idx) invPickup = null;
+        else invPickup = { area: 'hotbar', index: idx };
+        renderHotbar();
+      }
+    });
+    el.addEventListener('dblclick', () => { invPickup = null; useHotbarAt(idx); });
+    el.addEventListener('dragstart', e => {
+      if (!hotbarRef(idx)) { e.preventDefault(); return; }
+      invPickup = { area: 'hotbar', index: idx };
+      try { e.dataTransfer.setData('text/plain', 'hotbar:' + idx); e.dataTransfer.effectAllowed = 'move'; } catch (err) {}
+    });
+    el.addEventListener('dragend', () => { invPickup = null; renderHotbar(); });
+    el.addEventListener('dragover', e => { if (invPickup) { e.preventDefault(); el.classList.add('dragover'); } });
+    el.addEventListener('dragleave', () => el.classList.remove('dragover'));
+    el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('dragover'); dropOnHotbar(idx, e); });
+  });
 }
 
 /* ---------- packs ---------- */
@@ -268,9 +464,16 @@ function renderPacks() {
       <div class="item-icon">${packSVG(p.rarity, p.boss)}</div>
       <div class="pname" style="color:${RCOLORS[p.rarity]}">${RARITIES[p.rarity]}${p.boss ? ' 👑 BOSS' : ''} Pack</div>
       <div class="pmeta">From Dungeon ${p.dungeon || '?'}<br>Guaranteed item of this rarity${p.boss ? ' (22% chance to upgrade a tier!)' : ''}</div>
-      <div class="icard-actions"><button class="mini-btn gold" data-openpack="${p.id}">🎁 OPEN PACK</button></div>
+      <div class="icard-actions"><button class="mini-btn gold" data-openpack="${p.id}">🎁 OPEN PACK</button><button class="mini-btn" data-hotpack="${p.id}" title="Put this pack on your hotbar (first free slot)">⌨ Hotbar</button></div>
     </div>`).join('');
   g.querySelectorAll('[data-openpack]').forEach(b => b.addEventListener('click', () => openPack(b.dataset.openpack)));
+  g.querySelectorAll('[data-hotpack]').forEach(b => b.addEventListener('click', async () => {
+    const empty = (save.hotbar || []).findIndex(r => !r);
+    if (empty < 0) { toast('Hotbar is full — drag something off it first.', 'bad'); return; }
+    if (await apiMove({ area: 'pack', packId: b.dataset.hotpack }, { area: 'hotbar', index: empty })) {
+      toast('Pack on hotbar slot ' + (empty + 1) + ' — press ' + (empty + 1) + ' then F to open it.', 'loot');
+    }
+  }));
 }
 async function openPack(packId) {
   const pack = (save.packs || []).find(p => p.id === packId);
@@ -446,40 +649,95 @@ function renderInventory() {
     <div class="stat-row"><span>⭐ Level ${save.level}</span><b>${save.xp || 0}/${need} XP</b></div>
     <div class="stat-row"><span>☠ Kills</span><b>${save.kills || 0}</b></div>
     <div class="stat-row"><span>👑 Boss kills</span><b>${save.bossKills || 0}</b></div>
+    <div class="stat-row"><span>🎶 Song Coins</span><b style="color:#7dd3fc">${(save.songCoins || 0).toLocaleString()}</b></div>
     <div class="stat-row"><span>🎁 Packs opened</span><b>${save.openedPacks || 0}</b></div>`;
   // consumables & keys
   const keyEntries = Object.entries(save.keys || {}).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0]);
+  const nextLocked = (() => {
+    const u = save.unlockedDungeons || [1];
+    for (let l = 2; l <= 20; l++) if (!u.includes(l)) return l;
+    return 0;
+  })();
+  const potionStacks = save.potionStacks || [];
   $('invResources').innerHTML = `
-    <div class="res-row">🧪 Potions <b>×${save.potions || 0}</b><button class="mini-btn" id="invDrink" ${!save.potions ? 'disabled' : ''}>Drink (Q)</button></div>
+    <div class="res-row draggable" id="invPotionRow" draggable="${save.potions ? 'true' : 'false'}" title="Drag onto a hotbar slot (shift-drag splits the stack)">🧪 Potions <b>×${save.potions || 0}</b><button class="mini-btn" id="invDrink" ${!save.potions ? 'disabled' : ''}>Drink (Q)</button><button class="mini-btn" id="invSplitPotion" ${!save.potions ? 'disabled' : ''}>Split ½→hotbar</button></div>
+    ${potionStacks.length > 1 ? `<div class="res-row" style="color:#8d99ad;font-size:12px">Stacks: ${potionStacks.map(s => '🧪×' + s.count).join(' · ')}</div>` : ''}
+    <div class="res-row">🎶 Song Coins <b style="color:#7dd3fc">×${(save.songCoins || 0).toLocaleString()}</b>${nextLocked ? `<span style="color:#8d99ad;font-size:12px">next unlock needs ${songCostForUnlock(nextLocked - 1)} + Lv ${nextLocked - 1} Boss Key</span>` : '<span style="color:#4ade80;font-size:12px">all dungeons unlocked!</span>'}</div>
+    <div class="res-row">🔨 Key Forge<button class="mini-btn" id="invForgeBtn">Forge a key</button></div>
     <div class="res-row">🎁 Unopened packs <b>${(save.packs || []).length}</b><button class="mini-btn" id="invOpenPacks">Open packs</button></div>
     <div class="res-row" style="align-items:flex-start">🔑 Boss Keys</div>
-    ${keyEntries.length ? `<div class="key-chips">${keyEntries.map(([lvl, n]) => `<span class="key-chip">Lv ${lvl} ×${n}</span>`).join('')}</div>` : '<div class="res-row" style="color:#8d99ad;font-size:12px">None yet — bosses drop one 25% of the time</div>'}`;
+    ${keyEntries.length ? `<div class="key-chips">${keyEntries.map(([lvl, n]) => `<span class="key-chip">Lv ${lvl} ×${n}</span>`).join('')}</div>` : '<div class="res-row" style="color:#8d99ad;font-size:12px">None yet — every boss kill guarantees one</div>'}`;
   const drinkBtn = $('invDrink'); if (drinkBtn) drinkBtn.addEventListener('click', () => usePotion());
+  const splitBtn = $('invSplitPotion');
+  if (splitBtn) splitBtn.addEventListener('click', () => {
+    const st = firstPotionStack();
+    const empty = (save.hotbar || []).findIndex(r => !r);
+    if (!st || empty < 0) { toast('No empty hotbar slot to split into.', 'bad'); return; }
+    apiMove({ area: 'potion' }, { area: 'hotbar', index: empty }, Math.max(1, Math.floor(st.count / 2)));
+  });
+  const potionRow = $('invPotionRow');
+  if (potionRow) {
+    potionRow.addEventListener('dragstart', e => {
+      invPickup = { area: 'potion' };
+      try { e.dataTransfer.setData('text/plain', 'potion'); e.dataTransfer.effectAllowed = 'move'; } catch (err) {}
+    });
+    potionRow.addEventListener('dragend', () => { invPickup = null; renderInventory(); });
+  }
+  const forgeBtn = $('invForgeBtn'); if (forgeBtn) forgeBtn.addEventListener('click', () => { closeModal('modalInventory'); openModal('modalForge'); });
   const packsBtn = $('invOpenPacks'); if (packsBtn) packsBtn.addEventListener('click', () => { closeModal('modalInventory'); openModal('modalPacks'); });
-  // bag grid
-  const items = invFilteredItems();
-  $('invCount').textContent = invFilter === 'all' && !invSearch ? `· ${items.length} items` : `· ${items.length} shown / ${save.inventory.length}`;
-  if (!items.some(i => i.id === selectedItemId)) selectedItemId = items.length ? items[0].id : null;
+  // bag grid: items referenced by the hotbar live there instead of the bag
+  const hotbarItemIds = new Set((save.hotbar || []).filter(r => r && r.kind === 'item').map(r => r.itemId));
+  const allFiltered = invFilteredItems();
+  const items = invFilter === 'equipped' ? allFiltered : allFiltered.filter(i => !hotbarItemIds.has(i.id));
+  $('invCount').textContent = invFilter === 'all' && !invSearch ? `· ${items.length} in bag · ${hotbarItemIds.size} on hotbar` : `· ${items.length} shown / ${save.inventory.length}`;
+  if (!save.inventory.some(i => i.id === selectedItemId)) selectedItemId = items.length ? items[0].id : ((save.inventory || [])[0] || {}).id || null;
   const g = $('invGrid');
-  const emptySlots = Math.max(0, 24 - items.length);
+  const emptySlots = Math.max(0, 27 - items.length);
   g.innerHTML = items.map(it => {
     const isEq = save.equipped && save.equipped[it.slot] === it.id;
-    return `<button type="button" class="inv-slot ${it.id === selectedItemId ? 'selected' : ''}" data-invitem="${it.id}" title="${it.name}" style="border-color:${it.id === selectedItemId ? '#facc15' : it.color}">
+    const bagIdx = save.inventory.findIndex(x => x.id === it.id);
+    const isPickup = invPickup && invPickup.area === 'bag' && invPickup.itemId === it.id;
+    return `<button type="button" draggable="true" class="inv-slot ${it.id === selectedItemId ? 'selected' : ''} ${isPickup ? 'pickup' : ''}" data-invitem="${it.id}" data-bagindex="${bagIdx}" title="${it.name} — drag to hotbar/bag · double-click to ${isEq ? 'unequip' : 'equip'}" style="border-color:${it.id === selectedItemId ? '#facc15' : it.color}">
       ${isEq ? '<span class="slot-eq">EQ</span>' : ''}
       ${itemSVG(it)}
       <span class="slot-power">${it.power}</span></button>`;
-  }).join('') + Array.from({ length: emptySlots }, () => '<div class="inv-slot empty"><span>·</span></div>').join('');
+  }).join('') + Array.from({ length: emptySlots }, () => '<div class="inv-slot empty" data-bagempty="1"><span>·</span></div>').join('');
+  const bindDrop = (el, targetId) => {
+    el.addEventListener('dragover', e => { if (invPickup) { e.preventDefault(); el.classList.add('dragover'); } });
+    el.addEventListener('dragleave', () => el.classList.remove('dragover'));
+    el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('dragover'); dropOnBag(targetId); });
+  };
   g.querySelectorAll('[data-invitem]').forEach(el => {
-    el.addEventListener('click', () => { selectedItemId = el.dataset.invitem; renderInventory(); });
+    const id = el.dataset.invitem;
+    const bagIdx = +el.dataset.bagindex;
+    el.addEventListener('dragstart', e => {
+      invPickup = { area: 'bag', index: bagIdx, itemId: id };
+      try { e.dataTransfer.setData('text/plain', 'bag:' + id); e.dataTransfer.effectAllowed = 'move'; } catch (err) {}
+    });
+    el.addEventListener('dragend', () => { invPickup = null; renderInventory(); });
+    bindDrop(el, id);
+    el.addEventListener('click', () => {
+      if (invPickup && !(invPickup.area === 'bag' && invPickup.itemId === id)) { dropOnBag(id); return; }
+      selectedItemId = id;
+      // click arms click-to-carry (touch-friendly); click the same slot again to put it down
+      invPickup = (invPickup && invPickup.area === 'bag' && invPickup.itemId === id) ? null : { area: 'bag', index: bagIdx, itemId: id };
+      renderInventory();
+    });
     el.addEventListener('dblclick', () => {
-      selectedItemId = el.dataset.invitem;
+      invPickup = null;
+      selectedItemId = id;
       const it = save.inventory.find(i => i.id === selectedItemId);
       if (!it) return;
       if (save.equipped && save.equipped[it.slot] === it.id) unequipItem(it.slot);
       else equipItem(it.id);
     });
   });
+  g.querySelectorAll('[data-bagempty]').forEach(el => {
+    bindDrop(el, null);
+    el.addEventListener('click', () => { if (invPickup) dropOnBag(null); });
+  });
   renderInvDetail(save.inventory.find(i => i.id === selectedItemId) || null);
+  renderHotbar();
 }
 
 /* ---------- market ---------- */
@@ -706,7 +964,8 @@ $('btnGames').addEventListener('click', () => { openModal('modalGames'); drawWhe
 $('btnLeaders').addEventListener('click', () => openModal('modalLeaders'));
 $('btnHelp').addEventListener('click', () => openModal('modalHelp'));
 $('btnLobby').addEventListener('click', () => enterLobby());
-$('btnPotion').addEventListener('click', () => usePotion());
+$('btnForge').addEventListener('click', () => openModal('modalForge'));
+$('btnUseHotbar').addEventListener('click', () => useSelectedHotbar());
 $('btnSound').addEventListener('click', () => { soundOn = !soundOn; $('btnSound').textContent = soundOn ? '🔊' : '🔇'; });
 $('btnLogout').addEventListener('click', () => {
   wsClosedIntentional = true;
@@ -780,6 +1039,11 @@ function connectWS() {
     if (msg.type === 'welcome') {
       applySave(msg.save);
       DUNGEONS_META = msg.dungeons || DUNGEONS_META;
+      if (msg.lobby) {
+        LOBBY_LAYOUT = msg.lobby;
+        LOBBY = { width: msg.lobby.width, height: msg.lobby.height };
+        if (msg.lobby.stands) for (const [k, v] of Object.entries(msg.lobby.stands)) STANDS[k] = v;
+      }
       renderDungeons();
     } else if (msg.type === 'snapshot') {
       snapshot = msg;
@@ -791,7 +1055,7 @@ function connectWS() {
       const dMeta = DUNGEONS_META[msg.dungeonLevel - 1];
       $('zoneSub').textContent = inDungeon && dMeta
         ? `Dungeon ${msg.dungeonLevel} · ${dMeta.rarityName} packs · Boss: ${dMeta.bossName}`
-        : (msg.players.length > 1 ? 'Walk to a portal below, or click a stall' : 'The lobby');
+        : 'Scroll the town: portals north · Market west · 🔨 Key Forge east';
       const botsHere = msg.players.filter(p => p.isBot).length;
       const humansHere = msg.players.filter(p => !p.isBot).length;
       $('zoneStats').innerHTML = `👥 ${humansHere} player${humansHere === 1 ? '' : 's'} · 🤖 ${botsHere} bots<br>☠ ${msg.mobs.filter(m => !m.isBoss).length} mobs alive`;
@@ -900,15 +1164,19 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-const STANDS = {
-  market: { x: 320, y: 270, label: 'MARKET', icon: '🏪', color: '#fb923c' },
-  auctions: { x: 850, y: 225, label: 'AUCTIONS', icon: '⚖', color: '#facc15' },
-  games: { x: 1380, y: 270, label: 'MINIGAMES', icon: '🎲', color: '#e879f9' },
-  packs: { x: 850, y: 500, label: 'PACK SHRINE', icon: '🎁', color: '#a78bfa' },
+/* Fallback layout mirrors the server's lobbyLayout(); the welcome packet
+   overwrites these with the authoritative values on connect. */
+let STANDS = {
+  market: { x: 520, y: 1050, label: 'MARKET', icon: '🏪', color: '#fb923c' },
+  auctions: { x: 520, y: 1580, label: 'AUCTIONS', icon: '⚖', color: '#facc15' },
+  forge: { x: 2880, y: 1020, label: 'KEY FORGE', icon: '🔨', color: '#fb7185' },
+  games: { x: 2880, y: 1580, label: 'MINIGAMES', icon: '🎲', color: '#e879f9' },
+  packs: { x: 1700, y: 820, label: 'PACK SHRINE', icon: '🎁', color: '#a78bfa' },
 };
 function portalPos(level) {
+  if (LOBBY_LAYOUT && LOBBY_LAYOUT.portals && LOBBY_LAYOUT.portals[level - 1]) return LOBBY_LAYOUT.portals[level - 1];
   const col = (level - 1) % 10, row = Math.floor((level - 1) / 10);
-  return { x: 215 + col * 142, y: row === 0 ? 728 : 885 };
+  return { x: 460 + col * 275, y: row === 0 ? 300 : 545 };
 }
 function worldMouse() { return { x: mouse.x + camX, y: mouse.y + camY }; }
 function aimAngleNow() { return Math.atan2(mouse.y - playerScreen.y, mouse.x - playerScreen.x); }
@@ -922,13 +1190,26 @@ function handleCanvasTap() {
   if (currentInteract && dist2(wm.x, wm.y, currentInteract.x, currentInteract.y) < 95) { triggerInteract(); return true; }
   if (snapshot && snapshot.zone === 'lobby') {
     for (const [k, s] of Object.entries(STANDS)) if (dist2(wm.x, wm.y, s.x, s.y) < 115) { openStand(k); return true; }
-    for (let l = 1; l <= 20; l++) { const p = portalPos(l); if (dist2(wm.x, wm.y, p.x, p.y) < 62) { enterDungeon(l); return true; } }
+    for (let l = 1; l <= 20; l++) {
+      const p = portalPos(l);
+      if (dist2(wm.x, wm.y, p.x, p.y) < 62) {
+        if (!isUnlocked(l)) {
+          const req = unlockRequirement(l);
+          toast('🔒 Dungeon ' + l + ' locked — forge its key: ' + req.fromName + ' Boss Key + ' + req.cost + ' 🎶 (you have ' + req.haveCoins + '). The Key Forge is in the east lobby.', 'bad');
+          openModal('modalForge');
+          return true;
+        }
+        enterDungeon(l); return true;
+      }
+    }
   }
   if (snapshot && snapshot.zone !== 'lobby') {
     const d = DUNGEONS_META[snapshot.dungeonLevel - 1];
     if (d) {
-      const ret = { x: snapshot.world.width / 2, y: snapshot.world.height - 140 };
-      if (dist2(wm.x, wm.y, ret.x, ret.y) < 75) { enterLobby(); return true; }
+      const layout = d.layout || {};
+      const ret = layout.spawn || { x: snapshot.world.width / 2, y: snapshot.world.height - 140 };
+      if (dist2(wm.x, wm.y, ret.x, ret.y) < 80) { enterLobby(); return true; }
+      if (snapshot.chest && !snapshot.chest.opened && dist2(wm.x, wm.y, snapshot.chest.x, snapshot.chest.y) < 85) { openChest(); return true; }
       if (snapshot.vault && dist2(wm.x, wm.y, snapshot.vault.x, snapshot.vault.y) < 95) { openVault(); return true; }
     }
   }
@@ -1000,15 +1281,19 @@ function openStand(k) {
   else if (k === 'auctions') openModal('modalAuctions');
   else if (k === 'games') openModal('modalGames');
   else if (k === 'packs') openModal('modalPacks');
+  else if (k === 'forge') openModal('modalForge');
 }
 function openVault() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'openVault' })); }
+function openChest() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'openChest' })); }
 function triggerInteract() {
   if (!currentInteract) return;
   const a = currentInteract;
   if (a.type === 'portal') enterDungeon(a.level);
+  else if (a.type === 'lockedPortal') openModal('modalForge');
   else if (a.type === 'stand') openStand(a.key);
   else if (a.type === 'lobby') enterLobby();
   else if (a.type === 'vault') openVault();
+  else if (a.type === 'chest') openChest();
 }
 addEventListener('keydown', e => {
   if (isTyping()) {
@@ -1022,14 +1307,28 @@ addEventListener('keydown', e => {
   if (k === 'a' || k === 'arrowleft') keys.left = true;
   if (k === 'd' || k === 'arrowright') keys.right = true;
   if (e.code === 'Space') { doAttack(); }
+  if (/^[1-9]$/.test(k)) { selectHotbar(+k - 1); tone(440, 0.04, 'square', 0.02); }
+  if (k === 'f') useSelectedHotbar();
   if (k === 'e') triggerInteract();
   if (k === 'q') usePotion();
   if (k === 'm') { if ($('modalMarket').classList.contains('hidden')) openModal('modalMarket'); else closeModal('modalMarket'); }
   if (k === 'i') { if ($('modalInventory').classList.contains('hidden')) openModal('modalInventory'); else closeModal('modalInventory'); }
   if (k === 'b') { if (snapshot && snapshot.zone !== 'lobby') enterLobby(); }
   if (k === 'enter') { $('chatInput').focus(); }
-  if (e.key === 'Escape') document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(m => m.classList.add('hidden'));
+  if (e.key === 'Escape') {
+    if (invPickup) { invPickup = null; renderHotbar(); if (!$('modalInventory').classList.contains('hidden')) renderInventory(); }
+    document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(m => m.classList.add('hidden'));
+  }
 });
+/* mouse-wheel cycles the hotbar selection (1-9 do the same) */
+let wheelTickAt = 0;
+addEventListener('wheel', e => {
+  if (!save || anyModalOpen() || isTyping()) return;
+  const now = Date.now();
+  if (now - wheelTickAt < 90) return;
+  wheelTickAt = now;
+  selectHotbar((selectedHotbar + (e.deltaY > 0 ? 1 : 8)) % 9);
+}, { passive: true });
 addEventListener('keyup', e => {
   const k = e.key.toLowerCase();
   if (k === 'w' || k === 'arrowup') keys.up = false;
@@ -1161,14 +1460,22 @@ function drawStall(s, t) {
 function drawPlayer(p, rp, t, isYou) {
   const { x, y } = rp;
   shadow(x, y + 6, 19);
-  const moving = Math.abs(Math.sin(t * 0.012 + rp.x * 0.05)) > 0.25;
-  const bob = moving ? (Math.floor(t / 150) % 2) * -2 : 0;
+  const travelled = Math.hypot(x - (rp._lx == null ? x : rp._lx), y - (rp._ly == null ? y : rp._ly));
+  rp._lx = x; rp._ly = y;
+  const moving = p.moving || travelled > 0.6;
+  const walkFrame = Math.floor(t / 140) % 2;
+  const bob = moving ? walkFrame * -3 : 0;
   const flip = (p.facing || 1) < 0;
   const pal = {
     H: p.color, h: shade(p.color, 0.55), c: shade(p.color, 0.32),
     S: p.skin || '#f2c99a', E: '#101623', B: '#92400e',
   };
   const spr = drawSprite(PLAYER_MAP, pal, x, y - 4 + bob, 2.6, flip);
+  if (moving) { // alternating boot pixels sell the walk cycle
+    const f = walkFrame ? 5 : -3;
+    pxRect(x - 11 + f, y + 16, 9, 6, '#5b3a1a');
+    pxRect(x + 3 - f, y + 16, 9, 6, '#5b3a1a');
+  }
   // pixel weapon toward aim (kind comes from equipped item)
   const a = p.aim || 0;
   const wmap = WEAPON_MAPS[clamp(p.weaponKind || 0, 0, 3)] || SWORD_MAP;
@@ -1391,6 +1698,48 @@ const VAULT_MAP = [
   "..bbbbbbbbbbbbbb..",
   ".bbbbbbbbbbbbbbbb.",
 ];
+const TORCH_MAP = [
+  "....YY....",
+  "...YWWY...",
+  "...YRRY...",
+  "....BB....",
+  "....BB....",
+  "...BBBB...",
+  "..BBBBBB..",
+  "..BBBBBB..",
+];
+const PILLAR_MAP = [
+  "CCCCCCCC",
+  "CCwwwwCC",
+  "CwCCCCwC",
+  "CwCCCCwC",
+  "CwCCCCwC",
+  "CwCCCCwC",
+  "CCwwwwCC",
+  "CCCCCCCC",
+];
+const PLANT_MAP = [
+  ".g..gg..g.",
+  "..gggggg..",
+  ".gGGggGGg.",
+  "..gggggg..",
+  "...gGGg...",
+  "....gg....",
+  "...BBBB...",
+  "..BBBBBB..",
+];
+const CHEST_MAP = [
+  ".....BBBB.....",
+  "...BBBBBBBB...",
+  "..BBBBBBBBBB..",
+  ".LLLLLLLLLLLL.",
+  "..BBBBBBBBBB..",
+  "..BBBBKKBBBB..",
+  "..BBBBKKBBBB..",
+  "..BBBBBBBBBB..",
+  ".bbbbbbbbbbbb.",
+  ".bbbbbbbbbbbb.",
+];
 const WEAPON_MAPS = [SWORD_MAP, BOW_MAP, STAFF_MAP, AXE_MAP];
 function spriteWidth(map) { return Math.max(...map.map(r => r.length)); }
 function drawSprite(map, palette, cx, cy, scale, flip, alpha, syScale) {
@@ -1496,15 +1845,27 @@ function drawFloor(w, h, base, dark, seed) {
     }
   }
 }
-function drawProps(props, accent) {
+function drawProps(props, accent, t) {
   for (const p of props) {
     if (p.x < camX - 90 || p.x > camX + innerWidth + 90 || p.y < camY - 90 || p.y > camY + innerHeight + 90) continue;
     const flip = p.rot > Math.PI;
-    const scale = 2.1 * p.s;
+    const scale = 2.1 * (p.s || 1);
     if (p.kind === 0) drawSprite(ROCK_MAP, { r: '#3d4457', R: '#6b7890', d: '#232936' }, p.x, p.y, scale, flip);
     else if (p.kind === 1) drawSprite(CRYSTAL_MAP, { C: accent, W: '#ffffff', c: shade(accent, 0.55) }, p.x, p.y, scale, flip);
-    else drawSprite(BONE_MAP, { W: '#e9e4d8', w: '#a8a29e' }, p.x, p.y, scale * 0.8, flip);
+    else if (p.kind === 2) drawSprite(BONE_MAP, { W: '#e9e4d8', w: '#a8a29e' }, p.x, p.y, scale * 0.8, flip);
+    else if (p.kind === 3) drawTorch(p.x, p.y, t);
+    else if (p.kind === 4) drawSprite(PILLAR_MAP, { C: '#8d99ad', w: '#525d73' }, p.x, p.y, 3.0 * (p.s || 1), flip);
+    else drawSprite(PLANT_MAP, { g: '#3f7a2e', G: accent, B: '#7c4a21' }, p.x, p.y, scale * 0.9, flip);
   }
+}
+function drawTorch(x, y, t) {
+  // flickering flame: quantised frame, stepped pixel embers (no soft glow
+  // rect — its hard edges read as odd squares on the floor)
+  const f = Math.floor(t / 120 + x * 0.13 + y * 0.07) % 3;
+  const flick = [0, -2, 1][f];
+  drawSprite(TORCH_MAP, { Y: '#fbbf24', W: '#fff7cc', R: '#f97316', B: '#5b3a1a' }, x, y + flick, 3.1);
+  pxRect(x - 14 + f * 3, y - 26, 4, 4, '#fbbf24', 0.8);
+  pxRect(x + 9 - f * 2, y - 20, 3, 3, '#fb923c', 0.7);
 }
 function drawBorder(w, h, color) {
   const B = 24, T = 36;
@@ -1526,63 +1887,233 @@ function drawBorder(w, h, color) {
   pxRect(4, h - 14, 10, 10, 'rgba(255,255,255,.14)'); pxRect(w - 14, h - 14, 10, 10, 'rgba(255,255,255,.14)');
 }
 
-function drawLobby(t) {
-  drawFloor(LOBBY.width, LOBBY.height, '#272d3b', '#202633', 7);
-  // central carpet (chunky pixel blocks + gold stud border) + fountain
-  pxRect(430, 405, 840, 210, '#450a0f');
-  pxRect(438, 413, 824, 194, '#7f1d2d');
-  pxRect(466, 433, 768, 154, '#8a2133');
-  for (let gx = 470; gx < 1230; gx += 44) { pxRect(gx, 419, 10, 8, '#f59e0b', 0.85); pxRect(gx, 593, 10, 8, '#f59e0b', 0.85); }
-  shadow(850, 510, 58);
-  pxRect(850 - 62, 500 - 44, 124, 88, '#1e3a4c');
-  pxRect(850 - 52, 500 - 34, 104, 68, '#25607d');
-  pxRect(850 - 34, 500 - 22, 68, 44, '#2f7ca3');
-  pxRect(850 - 6, 500 - 52, 12, 34, '#7dd3fc');
-  pxRect(850 - 14, 500 - 58, 28, 8, '#bae6fd');
-  for (let i = 0; i < 8; i++) {
-    const a = Math.floor(t / 240) * 0.4 + i * Math.PI / 4;
-    pxRect(850 + Math.cos(a) * 30 - 3, 500 + Math.sin(a) * 20 - 3, 6, 6, '#7dd3fc', 0.75);
+function inView(x, y, m) {
+  const mm = m == null ? 260 : m;
+  return x > camX - mm && x < camX + innerWidth + mm && y > camY - mm && y < camY + innerHeight + mm;
+}
+function drawPathRect(x, y, w, h) {
+  if (!inView(x + w / 2, y + h / 2, Math.max(w, h) / 2 + 80)) return;
+  pxRect(x, y, w, h, '#39415a');
+  pxRect(x + 6, y + 6, w - 12, h - 12, '#454f6b');
+  for (let gx = x + 24; gx < x + w - 16; gx += 48) {
+    pxRect(gx, y + 4, 10, 7, '#6b7890', 0.7);
+    if (h > 30) pxRect(gx, y + h - 11, 10, 7, '#6b7890', 0.7);
   }
-  label('GRAND LOBBY', 850, 350, 26, '#f1f5f9', 900);
-  drawProps(getProps('lobby', LOBBY.width, LOBBY.height, 42, 46), '#7dd3fc');
-  drawBorder(LOBBY.width, LOBBY.height, '#171c26');
-  // stands
-  drawStall(STANDS.market, t); drawStall(STANDS.auctions, t); drawStall(STANDS.games, t);
-  // pack shrine around fountain top
-  drawStall(STANDS.packs, t);
-  // banner (pixel blocks with a notched bottom edge)
-  pxRect(756, 88, 188, 52, '#f59e0b');
-  pxRect(760, 92, 180, 44, '#7c2d12');
-  pxRect(760, 136, 72, 12, '#7c2d12'); pxRect(868, 136, 72, 12, '#7c2d12');
-  pxRect(838, 136, 24, 6, '#7c2d12');
-  label('⚔ DELVE · LOOT · TRADE ⚔', 850, 120, 14, '#fde68a', 900);
-  // portals
+  for (let gy = y + 24; gy < y + h - 16; gy += 48) {
+    pxRect(x + 4, gy, 7, 10, '#6b7890', 0.7);
+    if (w > 30) pxRect(x + w - 11, gy, 7, 10, '#6b7890', 0.7);
+  }
+}
+function drawBuilding(b, t) {
+  if (!inView(b.x + b.w / 2, b.y + b.h / 2, 320)) return;
+  shadow(b.x + b.w / 2, b.y + b.h + 6, b.w / 2);
+  // walls with plank rows
+  pxRect(b.x, b.y, b.w, b.h, shade(b.color, 0.32));
+  pxRect(b.x + 7, b.y + 7, b.w - 14, b.h - 14, shade(b.color, 0.45));
+  for (let py = b.y + 18; py < b.y + b.h - 8; py += 16) pxRect(b.x + 10, py, b.w - 20, 3, 'rgba(0,0,0,.28)');
+  // stepped pixel roof
+  for (let row = 0; row < 3; row++) {
+    const rw = b.w + 26 - row * 26;
+    pxRect(b.x + (b.w - rw) / 2, b.y - 12 - row * 12, rw, 13, row % 2 ? shade(b.color, 0.8) : b.color);
+  }
+  // door + warm windows
+  pxRect(b.x + b.w / 2 - 17, b.y + b.h - 44, 34, 44, '#3a2410');
+  pxRect(b.x + b.w / 2 - 12, b.y + b.h - 39, 24, 34, '#5b3a1a');
+  const flick = Math.floor(t / 400 + b.x) % 2;
+  pxRect(b.x + 26, b.y + 22, 26, 22, flick ? '#fbbf24' : '#f59e0b');
+  pxRect(b.x + b.w - 52, b.y + 22, 26, 22, flick ? '#f59e0b' : '#fbbf24');
+  label(b.label || '', b.x + b.w / 2, b.y - 34, 13, b.color, 900);
+}
+function drawNPC(x, y, color, t, name) {
+  const bob = (Math.floor(t / 300 + x) % 2) * -1;
+  drawSprite(PLAYER_MAP, { H: color, h: shade(color, 0.55), c: shade(color, 0.32), S: '#e8b07d', E: '#101623', B: '#5b3a1a' }, x, y + bob, 2.3);
+  if (name) label(name, x, y - 34, 11, '#cbd5e1', 800);
+}
+function drawForgeStand(s, t) {
+  const { x, y } = s;
+  shadow(x, y + 46, 66);
+  // stone hearth with glowing mouth + chimney
+  pxRect(x - 72, y - 64, 144, 92, '#4b5563');
+  pxRect(x - 64, y - 56, 128, 76, '#6b7280');
+  pxRect(x - 40, y - 30, 80, 42, '#1f2937');
+  const fl = Math.floor(t / 140) % 3;
+  pxRect(x - 32, y - 22 + fl, 64, 26, fl ? '#f97316' : '#fb923c');
+  pxRect(x - 20, y - 18 + fl, 40, 16, '#fbbf24');
+  pxRect(x - 8, y - 14 + fl, 16, 10, '#fff7cc');
+  pxRect(x + 38, y - 96, 22, 36, '#374151');
+  pxRect(x + 34, y - 104, 30, 9, '#4b5563');
+  for (let i = 0; i < 3; i++) pxRect(x + 42 + (i % 2) * 6, y - 118 - Math.floor(t / 300 + i) % 3 * 8, 6, 8, '#d1d5db', 0.65);
+  // counter + anvil + quench barrel
+  pxRect(x - 74, y + 14, 148, 10, '#7c4a21');
+  pxRect(x - 70, y + 24, 140, 28, '#5b3a1a');
+  pxRect(x - 18, y - 4, 36, 10, '#9fb0c6'); pxRect(x - 8, y + 6, 16, 12, '#6b7280'); pxRect(x - 16, y + 18, 32, 6, '#374151');
+  pxRect(x + 48, y + 6, 20, 30, '#25607d'); pxRect(x + 45, y + 2, 26, 7, '#7dd3fc');
+  label('KEY FORGE', x, y - 122, 16, '#fb7185', 900);
+  label('Boss Key + 🎶 Song Coins → next dungeon', x, y + 74, 12, '#fcd34d', 800);
+  drawNPC(x + 104, y + 34, '#e11d48', t, 'Forgekeeper Brann');
+}
+function drawLobby(t) {
+  const fw = LOBBY.width, fh = LOBBY.height;
+  const F = (LOBBY_LAYOUT && LOBBY_LAYOUT.fountain) || { x: 1700, y: 1250 };
+  const spawn = (LOBBY_LAYOUT && LOBBY_LAYOUT.spawn) || { x: 1700, y: 1850 };
+  drawFloor(fw, fh, '#272d3b', '#202633', 7);
+  // cobbled paths linking every district
+  drawPathRect(280, 650, 2840, 96);          // portal boulevard
+  drawPathRect(280, 1190, 2840, 100);        // mid avenue
+  drawPathRect(1655, 650, 90, 1310);         // central spine to spawn
+  drawPathRect(255, 650, 90, 1030);          // west lane
+  drawPathRect(3055, 650, 90, 1030);         // east lane
+  // fountain plaza carpet
+  if (inView(F.x, F.y, 700)) {
+    pxRect(F.x - 430, F.y - 108, 860, 216, '#450a0f');
+    pxRect(F.x - 422, F.y - 100, 844, 200, '#7f1d2d');
+    pxRect(F.x - 394, F.y - 80, 788, 160, '#8a2133');
+    for (let gx = F.x - 390; gx < F.x + 390; gx += 44) { pxRect(gx, F.y - 102, 10, 8, '#f59e0b', 0.85); pxRect(gx, F.y + 94, 10, 8, '#f59e0b', 0.85); }
+  }
+  // spawn plaza carpet
+  if (inView(spawn.x, spawn.y, 500)) {
+    pxRect(spawn.x - 230, spawn.y - 120, 460, 240, '#450a0f');
+    pxRect(spawn.x - 222, spawn.y - 112, 444, 224, '#7f1d2d');
+    pxRect(spawn.x - 196, spawn.y - 86, 392, 172, '#8a2133');
+    for (let gx = spawn.x - 200; gx < spawn.x + 200; gx += 44) { pxRect(gx, spawn.y - 114, 10, 8, '#f59e0b', 0.85); pxRect(gx, spawn.y + 106, 10, 8, '#f59e0b', 0.85); }
+    for (let gy = spawn.y - 80; gy < spawn.y + 80; gy += 44) { pxRect(spawn.x - 214, gy, 8, 10, '#f59e0b', 0.85); pxRect(spawn.x + 206, gy, 8, 10, '#f59e0b', 0.85); }
+    label('SPAWN PLAZA', spawn.x, spawn.y - 138, 15, '#f1f5f9', 900);
+  }
+  // fountain
+  if (inView(F.x, F.y, 300)) {
+    shadow(F.x, F.y + 6, 86);
+    pxRect(F.x - 92, F.y - 54, 184, 108, '#1e3a4c');
+    pxRect(F.x - 80, F.y - 42, 160, 84, '#25607d');
+    pxRect(F.x - 52, F.y - 28, 104, 56, '#2f7ca3');
+    pxRect(F.x - 6, F.y - 66, 12, 42, '#7dd3fc');
+    pxRect(F.x - 16, F.y - 74, 32, 9, '#bae6fd');
+    for (let i = 0; i < 8; i++) {
+      const a = Math.floor(t / 240) * 0.4 + i * Math.PI / 4;
+      pxRect(F.x + Math.cos(a) * 42 - 3, F.y + Math.sin(a) * 26 - 3, 6, 6, '#7dd3fc', 0.75);
+    }
+  }
+  label('GRAND LOBBY', F.x, F.y - 190, 26, '#f1f5f9', 900);
+  drawProps(getProps('lobby', fw, fh, 42, 70).filter(p => p.kind !== 2), '#7dd3fc', t); // no bones in town
+  drawBorder(fw, fh, '#171c26');
+  // district buildings (server-sent blockers are the collision footprints)
+  const blockers = (LOBBY_LAYOUT && LOBBY_LAYOUT.blockers) || [];
+  for (const b of blockers) { if (b.label === 'FOUNTAIN') continue; drawBuilding(b, t); }
+  // stands + their keepers
+  const keeperNames = { market: 'Merchant Odile', auctions: 'Auctioneer Vane', games: 'Madame Luck', packs: 'Shrine Warden' };
+  for (const [k, s] of Object.entries(STANDS)) {
+    if (!inView(s.x, s.y, 300)) continue;
+    if (k === 'forge') drawForgeStand(s, t);
+    else {
+      drawStall(s, t);
+      drawNPC(s.x + 98, s.y + 36, s.color, t, keeperNames[k] || '');
+    }
+  }
+  // banner over the portal boulevard
+  if (inView(fw / 2, 170, 500)) {
+    pxRect(fw / 2 - 170, 120, 340, 52, '#f59e0b');
+    pxRect(fw / 2 - 166, 124, 332, 44, '#7c2d12');
+    pxRect(fw / 2 - 166, 168, 130, 12, '#7c2d12'); pxRect(fw / 2 + 36, 168, 130, 12, '#7c2d12');
+    pxRect(fw / 2 - 12, 168, 24, 6, '#7c2d12');
+    label('⚔ DELVE · LOOT · TRADE ⚔', fw / 2, 152, 15, '#fde68a', 900);
+  }
+  // portals: locked ones wear grey + a padlock until their key is forged
   for (let l = 1; l <= 20; l++) {
     const p = portalPos(l);
+    if (!inView(p.x, p.y, 220)) continue;
     const meta = DUNGEONS_META[l - 1];
-    const col = meta ? meta.accent : '#38bdf8';
-    drawPortal(p.x, p.y, 44, col, l, t + l * 300, null);
-    if (meta) label(meta.rarityName, p.x, p.y + 64, 10.5, RCOLORS[meta.rarity], 800);
+    const open = isUnlocked(l);
+    const col = open ? (meta ? meta.accent : '#38bdf8') : '#5b6675';
+    drawPortal(p.x, p.y, 44, col, open ? l : null, t + l * 300, null);
+    if (open) { if (meta) label(meta.rarityName, p.x, p.y + 64, 10.5, RCOLORS[meta.rarity], 800); }
+    else {
+      pxRect(p.x - 13, p.y - 18, 26, 22, '#1f2937');
+      pxRect(p.x - 13, p.y - 18, 26, 8, '#f59e0b');
+      label('🔒 Lv ' + l, p.x, p.y + 64, 11, '#fda4af', 900);
+    }
   }
-  label('▼ 20 DUNGEON PORTALS — WALK CLOSE & PRESS E ▼', 850, 642, 15, '#fcd34d', 900);
+  if (inView(fw / 2, 700, 900)) label('▼ 20 DUNGEON PORTALS — WALK CLOSE & PRESS E ▼', fw / 2, 705, 15, '#fcd34d', 900);
+  if (inView(spawn.x, spawn.y + 150, 400)) label('▼ roads north lead to the portals · 🔨 Key Forge east ▼', spawn.x, spawn.y + 156, 13, '#cbd5e1', 800);
 }
 function drawDungeon(t) {
   const lvl = snapshot.dungeonLevel;
   const meta = DUNGEONS_META[lvl - 1];
+  const layout = meta && meta.layout;
   const w = snapshot.world.width, h = snapshot.world.height;
   const accent = meta ? meta.accent : '#f97316';
-  drawFloor(w, h, meta ? meta.floor : '#2b2119', 'rgba(0,0,0,.35)', 100 + lvl);
-  drawProps(getProps('dungeon' + lvl, w, h, 900 + lvl * 77, 80), accent);
-  drawBorder(w, h, '#12100d');
-  // boss arena: ring of pixel blocks
-  for (let i = 0; i < 44; i++) {
-    if (i % 2) continue;
-    const a = (i / 44) * Math.PI * 2;
-    pxRect(w / 2 + Math.cos(a) * 190 - 4, 215 + Math.sin(a) * 110 - 4, 8, 8, '#f59e0b', 0.55);
+  const floorCol = meta ? meta.floor : '#2b2119';
+  const wallCol = (meta && meta.wall) || '#12100d';
+  const seed = 100 + lvl;
+  let bossPos = { x: w / 2, y: 215 }, spawnPos = { x: w / 2, y: h - 140 };
+  if (layout && layout.floors) {
+    // solid rock everywhere, carved floors only inside rooms/corridors
+    ctx.fillStyle = wallCol;
+    ctx.fillRect(camX - 24, camY - 24, innerWidth + 48, innerHeight + 48);
+    const vx0 = camX - 30, vy0 = camY - 30, vx1 = camX + innerWidth + 30, vy1 = camY + innerHeight + 30;
+    const speckle = layout.style === 'ruins' ? accent : layout.style === 'abyss' ? '#818cf8' : '#ffffff';
+    const C = 24;
+    for (const f of layout.floors) {
+      const ix0 = Math.max(f.x, vx0), iy0 = Math.max(f.y, vy0);
+      const ix1 = Math.min(f.x + f.w, vx1), iy1 = Math.min(f.y + f.h, vy1);
+      if (ix1 <= ix0 || iy1 <= iy0) continue;
+      ctx.fillStyle = floorCol;
+      ctx.fillRect(f.x, f.y, f.w, f.h);
+      const cx0 = Math.ceil(ix0 / C), cx1 = Math.floor(ix1 / C);
+      const cy0 = Math.ceil(iy0 / C), cy1 = Math.floor(iy1 / C);
+      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
+        const r = seededTile(seed, cx, cy);
+        if (r > 0.84) { ctx.fillStyle = 'rgba(0,0,0,.30)'; ctx.fillRect(cx * C, cy * C, C, C); }
+        else if (r < 0.11) { ctx.globalAlpha = 0.13; ctx.fillStyle = speckle; ctx.fillRect(cx * C, cy * C, C, C); ctx.globalAlpha = 1; }
+      }
+      // carved edge: light top/left lip, dark bottom/right (pseudo-depth)
+      ctx.fillStyle = 'rgba(255,255,255,.13)';
+      ctx.fillRect(f.x, f.y, f.w, 4); ctx.fillRect(f.x, f.y, 4, f.h);
+      ctx.fillStyle = 'rgba(0,0,0,.38)';
+      ctx.fillRect(f.x, f.y + f.h - 4, f.w, 4); ctx.fillRect(f.x + f.w - 4, f.y, 4, f.h);
+    }
+    // arena emblems get a great ring on the boss-room floor
+    if (layout.bossRoom && inView(layout.boss.x, layout.boss.y, 700)) {
+      for (let i = 0; i < 40; i++) {
+        if (i % 2) continue;
+        const a = (i / 40) * Math.PI * 2;
+        pxRect(layout.boss.x + Math.cos(a) * 230 - 4, layout.boss.y + Math.sin(a) * 130 - 4, 8, 8, accent, 0.5);
+      }
+    }
+    drawProps(layout.props || [], accent, t);
+    bossPos = layout.boss || bossPos;
+    spawnPos = layout.spawn || spawnPos;
+    void bossPos;
+  } else {
+    drawFloor(w, h, floorCol, 'rgba(0,0,0,.35)', seed);
+    drawProps(getProps('dungeon' + lvl, w, h, 900 + lvl * 77, 80), accent, t);
   }
-  // (boss name is drawn on the boss entity itself — no duplicate arena label)
+  drawBorder(w, h, wallCol);
+  // boss arena marker ring (boss name is drawn on the boss entity itself)
+  if (inView(bossPos.x, bossPos.y, 500)) {
+    for (let i = 0; i < 44; i++) {
+      if (i % 2) continue;
+      const a = (i / 44) * Math.PI * 2;
+      pxRect(bossPos.x + Math.cos(a) * 190 - 4, bossPos.y + Math.sin(a) * 110 - 4, 8, 8, '#f59e0b', 0.55);
+    }
+  }
+  // hidden treasure chest (once per account per dungeon)
+  if (snapshot.chest && inView(snapshot.chest.x, snapshot.chest.y, 260)) {
+    const c = snapshot.chest;
+    shadow(c.x, c.y + 14, 40);
+    drawSprite(CHEST_MAP, c.opened
+      ? { B: '#4b5563', b: '#1f2937', L: '#9ca3af', K: '#111827' }
+      : { B: '#b45309', b: '#78350f', L: '#fbbf24', K: '#451a03' },
+      c.x, c.y, 3.1);
+    label(c.opened ? 'TREASURE CHEST (empty)' : '🎁 HIDDEN TREASURE — press E!', c.x, c.y + 50, 12.5, c.opened ? '#94a3b8' : '#fcd34d', 800);
+    if (!c.opened) {
+      const st = Math.floor(t / 220) * 0.5;
+      for (let i = 0; i < 6; i++) {
+        const a = st + i * Math.PI / 3;
+        pxRect(c.x + Math.cos(a) * 46 - 3, c.y + Math.sin(a) * 30 - 3, 6, 6, '#fbbf24', 0.75);
+      }
+    }
+  }
   // boss vault: pixel chest sprite
-  if (snapshot.vault) {
+  if (snapshot.vault && inView(snapshot.vault.x, snapshot.vault.y, 280)) {
     const v = snapshot.vault;
     const has = v.hasKey;
     shadow(v.x, v.y + 16, 46);
@@ -1599,9 +2130,11 @@ function drawDungeon(t) {
       }
     }
   }
-  // return portal at spawn
-  drawPortal(w / 2, h - 140, 52, '#38bdf8', null, t, 'LOBBY');
-  label('press E to return to lobby', w / 2, h - 196, 12, '#7dd3fc', 700);
+  // return portal at the dungeon entrance
+  if (inView(spawnPos.x, spawnPos.y, 260)) {
+    drawPortal(spawnPos.x, spawnPos.y, 52, '#38bdf8', null, t, 'LOBBY');
+    label('press E to return to lobby', spawnPos.x, spawnPos.y - 86, 12, '#7dd3fc', 700);
+  }
 }
 
 /* ---------- menu background ---------- */
@@ -1726,34 +2259,45 @@ function updateInteract(t) {
   if (snapshot.zone === 'lobby') {
     for (let l = 1; l <= 20; l++) {
       const pp = portalPos(l);
-      if (dist2(rp.x, rp.y, pp.x, pp.y) < 88) {
+      if (dist2(rp.x, rp.y, pp.x, pp.y) < 92) {
         const meta = DUNGEONS_META[l - 1];
-        currentInteract = { type: 'portal', level: l, x: pp.x, y: pp.y };
-        text = `Press <kbd>E</kbd> — Enter Dungeon ${l}: ${meta ? meta.name : ''}`;
+        if (isUnlocked(l)) {
+          currentInteract = { type: 'portal', level: l, x: pp.x, y: pp.y };
+          text = `Press <kbd>E</kbd> — Enter Dungeon ${l}: ${meta ? meta.name : ''}`;
+        } else {
+          const req = unlockRequirement(l);
+          currentInteract = { type: 'lockedPortal', level: l, x: pp.x, y: pp.y };
+          text = `🔒 Dungeon ${l} locked — needs ${req.fromName} Boss Key ×1 (have ${req.haveKey}) + ${req.cost} 🎶 Song Coins (have ${req.haveCoins}). Press <kbd>E</kbd> for the Key Forge`;
+        }
         break;
       }
     }
     if (!currentInteract) {
       for (const [k, s] of Object.entries(STANDS)) {
-        if (dist2(rp.x, rp.y, s.x, s.y) < 125) {
+        if (dist2(rp.x, rp.y, s.x, s.y) < 130) {
           currentInteract = { type: 'stand', key: k, x: s.x, y: s.y };
-          const names = { market: '🏪 Market', auctions: '⚖ Auction House', games: '🎲 Minigames', packs: '🎁 Pack Shrine' };
-          text = `Press <kbd>E</kbd> — ${names[k]}`;
+          const names = { market: '🏪 Market', auctions: '⚖ Auction House', games: '🎲 Minigames', packs: '🎁 Pack Shrine', forge: '🔨 Key Forge — Boss Key + 🎶 Song Coins → next dungeon' };
+          text = `Press <kbd>E</kbd> — ${names[k] || s.label}`;
           break;
         }
       }
     }
   } else {
-    const w = snapshot.world.width, h = snapshot.world.height;
-    const ret = { x: w / 2, y: h - 140 };
-    if (dist2(rp.x, rp.y, ret.x, ret.y) < 100) {
+    const dMeta = DUNGEONS_META[snapshot.dungeonLevel - 1];
+    const ret = (dMeta && dMeta.layout && dMeta.layout.spawn) || { x: snapshot.world.width / 2, y: snapshot.world.height - 140 };
+    if (dist2(rp.x, rp.y, ret.x, ret.y) < 105) {
       currentInteract = { type: 'lobby', x: ret.x, y: ret.y };
       text = 'Press <kbd>E</kbd> — Return to Lobby (or press B anywhere)';
-    } else if (snapshot.vault && dist2(rp.x, rp.y, snapshot.vault.x, snapshot.vault.y) < 135) {
+    } else if (snapshot.chest && dist2(rp.x, rp.y, snapshot.chest.x, snapshot.chest.y) < 110) {
+      currentInteract = { type: 'chest', x: snapshot.chest.x, y: snapshot.chest.y };
+      text = snapshot.chest.opened
+        ? 'Treasure chest — already looted by you'
+        : 'Press <kbd>E</kbd> — Open hidden treasure chest 🎁';
+    } else if (snapshot.vault && dist2(rp.x, rp.y, snapshot.vault.x, snapshot.vault.y) < 140) {
       currentInteract = { type: 'vault', x: snapshot.vault.x, y: snapshot.vault.y };
       text = snapshot.vault.hasKey
         ? 'Press <kbd>E</kbd> — Open Boss Vault 🔐 (Boss Pack + bonus item!)'
-        : 'Boss Vault locked — kill the boss for a 25% Boss Key drop';
+        : 'Boss Vault locked — slay the boss for a guaranteed Boss Key';
     }
   }
   if (text) { promptEl.innerHTML = text; promptEl.classList.remove('hidden'); }
@@ -1772,11 +2316,22 @@ function drawMinimap() {
   c.strokeStyle = 'rgba(255,255,255,.25)'; c.strokeRect(0.5, 0.5, W - 1, H - 1);
   const dot = (x, y, r, col) => { c.fillStyle = col; c.fillRect(x * sx - r, y * sy - r, r * 2, r * 2); };
   if (snapshot.zone === 'lobby') {
-    for (let l = 1; l <= 20; l++) { const p = portalPos(l); dot(p.x, p.y, 2.6, (DUNGEONS_META[l - 1] || {}).accent || '#38bdf8'); }
+    const blocks = (LOBBY_LAYOUT && LOBBY_LAYOUT.blockers) || [];
+    c.fillStyle = 'rgba(148,163,184,.5)';
+    for (const b of blocks) c.fillRect(b.x * sx, b.y * sy, Math.max(2, b.w * sx), Math.max(2, b.h * sy));
+    for (let l = 1; l <= 20; l++) { const p = portalPos(l); dot(p.x, p.y, 2.6, isUnlocked(l) ? ((DUNGEONS_META[l - 1] || {}).accent || '#38bdf8') : '#f43f5e'); }
+    if (STANDS.forge) dot(STANDS.forge.x, STANDS.forge.y, 3.2, '#fb7185');
   } else {
+    const layout = meta && meta.layout;
+    if (layout && layout.floors) {
+      c.fillStyle = 'rgba(226,232,240,.28)';
+      for (const f of layout.floors) c.fillRect(f.x * sx, f.y * sy, Math.max(1.5, f.w * sx), Math.max(1.5, f.h * sy));
+    }
     for (const m of snapshot.mobs) dot(m.x, m.y, m.isBoss ? 5 : 2.2, m.isBoss ? '#f59e0b' : '#fb7185');
     if (snapshot.vault) { c.fillStyle = '#fbbf24'; c.fillRect(snapshot.vault.x * sx - 3, snapshot.vault.y * sy - 3, 6, 6); }
-    dot(w / 2, h - 140, 3.4, '#38bdf8');
+    if (snapshot.chest && !snapshot.chest.opened) dot(snapshot.chest.x, snapshot.chest.y, 3.2, '#a78bfa');
+    const sp = (layout && layout.spawn) || { x: w / 2, y: h - 140 };
+    dot(sp.x, sp.y, 3.4, '#38bdf8');
   }
   for (const p of snapshot.players) dot(p.x, p.y, p.id === snapshot.you ? 4 : 2.4, p.id === snapshot.you ? '#facc15' : (p.isBot ? '#7dd3fc' : '#4ade80'));
   c.fillStyle = 'rgba(226,232,240,.9)'; c.font = 'bold 9px Segoe UI'; c.textAlign = 'left';
