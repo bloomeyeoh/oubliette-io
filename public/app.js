@@ -913,30 +913,85 @@ function doAttack() {
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'attack', aim: aimAngleNow() }));
 }
 canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
-canvas.addEventListener('mousedown', e => {
-  mouse.x = e.clientX; mouse.y = e.clientY; mouse.down = true;
-  if (!save || !$('authScreen').classList.contains('hidden')) return;
-  if (anyModalOpen()) return;
+function handleCanvasTap() {
   const wm = worldMouse();
-  // clickable interactables first
-  if (currentInteract && dist2(wm.x, wm.y, currentInteract.x, currentInteract.y) < 95) { triggerInteract(); return; }
+  // clickable interactables first; returns true if the tap was consumed
+  if (currentInteract && dist2(wm.x, wm.y, currentInteract.x, currentInteract.y) < 95) { triggerInteract(); return true; }
   if (snapshot && snapshot.zone === 'lobby') {
-    for (const [k, s] of Object.entries(STANDS)) if (dist2(wm.x, wm.y, s.x, s.y) < 115) { openStand(k); return; }
-    for (let l = 1; l <= 20; l++) { const p = portalPos(l); if (dist2(wm.x, wm.y, p.x, p.y) < 62) { enterDungeon(l); return; } }
+    for (const [k, s] of Object.entries(STANDS)) if (dist2(wm.x, wm.y, s.x, s.y) < 115) { openStand(k); return true; }
+    for (let l = 1; l <= 20; l++) { const p = portalPos(l); if (dist2(wm.x, wm.y, p.x, p.y) < 62) { enterDungeon(l); return true; } }
   }
   if (snapshot && snapshot.zone !== 'lobby') {
     const d = DUNGEONS_META[snapshot.dungeonLevel - 1];
     if (d) {
       const ret = { x: snapshot.world.width / 2, y: snapshot.world.height - 140 };
-      if (dist2(wm.x, wm.y, ret.x, ret.y) < 75) { enterLobby(); return; }
-      if (snapshot.vault && dist2(wm.x, wm.y, snapshot.vault.x, snapshot.vault.y) < 95) { openVault(); return; }
+      if (dist2(wm.x, wm.y, ret.x, ret.y) < 75) { enterLobby(); return true; }
+      if (snapshot.vault && dist2(wm.x, wm.y, snapshot.vault.x, snapshot.vault.y) < 95) { openVault(); return true; }
     }
   }
+  return false;
+}
+canvas.addEventListener('mousedown', e => {
+  mouse.x = e.clientX; mouse.y = e.clientY; mouse.down = true;
+  if (!save || !$('authScreen').classList.contains('hidden')) return;
+  if (anyModalOpen()) return;
+  if (handleCanvasTap()) return;
   doAttack();
   clearInterval(attackHoldTimer);
   attackHoldTimer = setInterval(doAttack, 240);
 });
 addEventListener('mouseup', () => { mouse.down = false; clearInterval(attackHoldTimer); });
+
+/* ---------- touch controls: left-half virtual joystick, right-half tap/hold attack ---------- */
+let joy = null, touchAttacking = false;
+function joyStickUpdate(e) {
+  if (!joy) return;
+  let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy;
+  const len = Math.hypot(dx, dy), max = 44;
+  if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+  keys.up = dy < -16; keys.down = dy > 16; keys.left = dx < -16; keys.right = dx > 16;
+  const st = $('joyStick');
+  if (st) st.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+}
+canvas.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch') return;
+  e.preventDefault();
+  mouse.x = e.clientX; mouse.y = e.clientY; mouse.down = true;
+  if (!save || !$('authScreen').classList.contains('hidden') || anyModalOpen()) return;
+  if (e.clientX < innerWidth * 0.55) {
+    joy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, t0: Date.now() };
+    const b = $('joyBase');
+    b.classList.remove('hidden'); b.style.left = e.clientX + 'px'; b.style.top = e.clientY + 'px';
+    joyStickUpdate(e);
+  } else {
+    if (handleCanvasTap()) return;
+    touchAttacking = true;
+    doAttack();
+    clearInterval(attackHoldTimer);
+    attackHoldTimer = setInterval(doAttack, 240);
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'touch' || !joy || e.pointerId !== joy.id) return;
+  mouse.x = e.clientX; mouse.y = e.clientY;
+  joyStickUpdate(e);
+});
+function endTouch(e) {
+  if (e.pointerType !== 'touch') return;
+  if (joy && e.pointerId === joy.id) {
+    const wasTap = Date.now() - joy.t0 < 260 && Math.hypot(e.clientX - joy.ox, e.clientY - joy.oy) < 14;
+    joy = null;
+    keys.up = keys.down = keys.left = keys.right = false;
+    $('joyBase').classList.add('hidden');
+    const st = $('joyStick'); if (st) st.style.transform = 'translate(-50%,-50%)';
+    mouse.x = e.clientX; mouse.y = e.clientY;
+    if (wasTap && save && !anyModalOpen()) handleCanvasTap();
+  }
+  if (touchAttacking) { touchAttacking = false; clearInterval(attackHoldTimer); }
+  mouse.down = false;
+}
+canvas.addEventListener('pointerup', endTouch);
+canvas.addEventListener('pointercancel', endTouch);
 function openStand(k) {
   if (k === 'market') openModal('modalMarket');
   else if (k === 'auctions') openModal('modalAuctions');
@@ -1289,25 +1344,29 @@ const CROWN_MAP = [
   "GGGGGGGGGGGGGG",
 ];
 const ROCK_MAP = [
-  "....RRR.......",
-  "..RRrrrrrr....",
+  ".....RRR......",
+  "....RRRRR.....",
+  "...RRrrrrr....",
+  "..Rrrrrrrrr...",
   ".Rrrrrrrrrrr..",
   ".rrrrrrrrrrrr.",
   "rrrrrrrrrrrrrr",
   "dddddddddddddd",
 ];
 const CRYSTAL_MAP = [
-  ".....WW.......",
-  "....WWCC......",
-  "....WCCCcc....",
-  "...WCCCCcc....",
-  "...WCCCCCCC...",
-  "..CCCCCCCCCC..",
-  "..CCCCCCCCCC..",
-  ".CCCCCCCCCCCC.",
-  ".CCCCCCCCCCCC.",
-  "..CCCCCCCCCC..",
-  "...cccccccc...",
+  ".....WW.....",
+  "....WCCC....",
+  "....WCCC....",
+  "...WCCCC....",
+  "...WCCCC....",
+  "...WCCCCCC..",
+  "..CWCCCCCC..",
+  "..CCCCCCCC..",
+  "..CCCCCCCC..",
+  ".CCCCCCCCCC.",
+  ".CCCCCCCCCC.",
+  "..CCCCCCCC..",
+  "...cccccc...",
 ];
 const BONE_MAP = [
   "WW..........WW",
@@ -1518,7 +1577,7 @@ function drawDungeon(t) {
     const a = (i / 44) * Math.PI * 2;
     pxRect(w / 2 + Math.cos(a) * 190 - 4, 215 + Math.sin(a) * 110 - 4, 8, 8, '#f59e0b', 0.55);
   }
-  if (meta) label('👑 ' + meta.bossName, w / 2, 120, 17, '#fcd34d', 900);
+  // (boss name is drawn on the boss entity itself — no duplicate arena label)
   // boss vault: pixel chest sprite
   if (snapshot.vault) {
     const v = snapshot.vault;
@@ -1528,7 +1587,7 @@ function drawDungeon(t) {
       ? { B: '#b45309', b: '#78350f', L: '#fbbf24', K: '#451a03', W: '#fde68a' }
       : { B: '#4b5563', b: '#1f2937', L: '#9ca3af', K: '#111827', W: '#d1d5db' },
       v.x, v.y, 3.4);
-    label(has ? '🔐 BOSS VAULT — press E!' : '🔒 BOSS VAULT — needs Lv ' + lvl + ' Boss Key', v.x, v.y + 54, 12.5, has ? '#fcd34d' : '#94a3b8', 800);
+    label(has ? '🔐 BOSS VAULT — press E!' : '🔒 VAULT — Lv ' + lvl + ' Boss Key', v.x - 36, v.y + 54, 12.5, has ? '#fcd34d' : '#94a3b8', 800);
     if (has) {
       const stepA = Math.floor(t / 220) * 0.5;
       for (let i = 0; i < 8; i++) {

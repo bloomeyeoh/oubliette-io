@@ -1,7 +1,9 @@
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden;background:#0d0f14;font-family:'Segoe UI',system-ui,-apple-system,sans-serif;color:#e8ecf1;-webkit-user-select:none;user-select:none}
 input,select{user-select:text;-webkit-user-select:text}
-#gameCanvas{position:fixed;inset:0;display:block;image-rendering:pixelated;image-rendering:crisp-edges}
+#gameCanvas{position:fixed;inset:0;display:block;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none}
+#joyBase{position:fixed;width:112px;height:112px;border:2px solid rgba(255,255,255,.35);border-radius:50%;background:rgba(20,25,38,.35);z-index:25;pointer-events:none;transform:translate(-50%,-50%)}
+#joyStick{position:absolute;left:50%;top:50%;width:48px;height:48px;border-radius:50%;background:rgba(251,146,60,.78);border:2px solid rgba(255,255,255,.5);transform:translate(-50%,-50%)}
 .item-icon svg,.d-icon svg,.aicon svg{image-rendering:pixelated}
 .hidden{display:none!important}
 ::-webkit-scrollbar{width:9px}::-webkit-scrollbar-thumb{background:#3a4152;border-radius:6px}::-webkit-scrollbar-track{background:transparent}
@@ -233,4 +235,16 @@ button{font-family:inherit;cursor:pointer}
   #playerCard{min-width:230px}#zoneCard{display:none}
   #chatPanel{width:250px}.tbtn{font-size:11px;padding:7px 9px}
   #mapWrap{display:none}
+}
+@media (max-width:600px){
+  #hotHint{display:none}
+  #chatPanel{width:min(290px,72vw);bottom:62px;left:8px}
+  #chatLog{height:62px;font-size:11px}
+  #playerCard{min-width:0;max-width:56vw;padding:6px 10px 6px 7px}
+  #avatar{width:34px;height:34px;font-size:18px}
+  .pc-currency .kills{display:none}
+  #hotbar{bottom:8px}
+  .hotspot{padding:7px 13px;font-size:13px}
+  #prompt{bottom:122px;max-width:92vw;text-align:center}
+  .tbtn{padding:7px 9px}
 }
